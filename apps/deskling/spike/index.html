@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Deskling Spike</title>
+  </head>
+  <body>
+    <div id="stage">
+      <video id="pet" src="/pet.webm" autoplay loop muted playsinline></video>
+      <div id="hit" class="debug-rect" title="宠物命中区：这里应该可以点"></div>
+    </div>
+
+    <div id="panel">
+      <h1>Deskling · Tauri Spike</h1>
+      <div class="sub">透明 WebView2 / 逐像素穿透 / 60fps 窗口移动</div>
+
+      <div class="row"><span>透明视频</span><b id="d-alpha">检查中…</b></div>
+      <div class="row"><span>视频帧率</span><b id="d-vfps">—</b></div>
+      <div class="row"><span>页面帧率</span><b id="d-fps">—</b></div>
+      <div class="row"><span>窗口</span><b id="d-win">—</b></div>
+      <div class="row"><span>DPR</span><b id="d-dpr">—</b></div>
+      <div class="row"><span>显示器</span><b id="d-monitors">—</b></div>
+      <div class="row"><span>光标</span><b id="d-cursor">—</b></div>
+      <div class="row"><span>穿透</span><b id="d-ignore">—</b></div>
+      <div class="row"><span>点击宠物</span><b id="d-clicks">0</b></div>
+      <div class="row small"><span>UA</span><b id="d-ua">—</b></div>
+
+      <div class="buttons">
+        <button id="btn-checker">棋盘格</button>
+        <button id="btn-hit">命中区</button>
+        <button id="btn-move">IPC 移动 10s</button>
+        <button id="btn-follow">跟随光标</button>
+        <button id="btn-reset">回到原位</button>
+        <button id="btn-quit">退出</button>
+        <button id="btn-dpi">DPI 自检</button>
+        <button id="btn-sim150">模拟 150%</button>
+        <button id="btn-restore">还原 100%</button>
+        <button id="btn-small">窗口 500×420</button>
+      </div>
+
+      <div class="hint">
+        把鼠标移到宠物或本面板上才可点击；其余区域应穿透到下层应用。<br />
+        “跟随光标”时把光标移到面板上会自动停住，方便点按钮。<br />
+        快捷键：F2 短移动 / F3 DPI 自检 / F4 小窗 / F6 模拟 150% / F7 还原。
+      </div>
+
+      <pre id="log"></pre>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

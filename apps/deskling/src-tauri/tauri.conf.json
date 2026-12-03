@@ -1,0 +1,156 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Deskling",
+  "version": "0.1.0",
+  "identifier": "com.deskling.app",
+  "build": {
+    "beforeDevCommand": "bun run prepare:runtime --slim && bun run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "bun run prepare:runtime --slim && bun run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "pet",
+        "title": "Deskling",
+        "width": 580,
+        "height": 600,
+        "transparent": true,
+        "backgroundColor": "#00000000",
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "resizable": false,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "pet-2",
+        "title": "Deskling",
+        "width": 580,
+        "height": 600,
+        "transparent": true,
+        "backgroundColor": "#00000000",
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "resizable": false,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "pet-3",
+        "title": "Deskling",
+        "width": 580,
+        "height": 600,
+        "transparent": true,
+        "backgroundColor": "#00000000",
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "resizable": false,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "settings",
+        "title": "Deskling 设置",
+        "url": "index.html",
+        "width": 780,
+        "height": 720,
+        "minWidth": 560,
+        "minHeight": 480,
+        "transparent": false,
+        "decorations": true,
+        "alwaysOnTop": false,
+        "skipTaskbar": false,
+        "resizable": true,
+        "center": true,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "history",
+        "title": "Deskling 聊天记录",
+        "url": "index.html",
+        "width": 760,
+        "height": 720,
+        "minWidth": 520,
+        "minHeight": 480,
+        "transparent": false,
+        "decorations": true,
+        "alwaysOnTop": false,
+        "skipTaskbar": false,
+        "resizable": true,
+        "center": true,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "setup",
+        "title": "Deskling 首次启动",
+        "url": "index.html",
+        "width": 560,
+        "height": 620,
+        "minWidth": 520,
+        "minHeight": 560,
+        "transparent": false,
+        "decorations": true,
+        "alwaysOnTop": false,
+        "skipTaskbar": false,
+        "resizable": false,
+        "center": true,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPDATA/pets/**",
+          "$APPDATA/overlays/**"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "category": "Entertainment",
+    "shortDescription": "住在桌面上的小宠物",
+    "longDescription": "Deskling 是一只透明置顶的桌面宠物，支持动画、聊天、待办、天气、行情和语音。",
+    "macOS": {
+      "minimumSystemVersion": "10.15"
+    },
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    },
+    "resources": {
+      "../runtime/pipeline/**/*": "runtime/pipeline/",
+      "../voice/server.mjs": "voice/server.mjs",
+      "../voice/stt.ps1": "voice/stt.ps1",
+      "../voice/package.json": "voice/package.json",
+      "../voice/node_modules/**/*": "voice/node_modules/"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

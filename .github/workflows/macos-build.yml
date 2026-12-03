@@ -1,0 +1,35 @@
+name: macOS build
+
+# 手动触发：在 GitHub Actions 的 macOS runner 上构建 .app/.dmg，
+# 用来在没有 Mac 真机时验证 macOS 编译、打包和首启前的资源布局。
+# 构建产物未签名，只适合内部验证；透明窗口、点击穿透、权限等仍需真机确认。
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner（Apple Silicon 用 macos-latest，Intel 用 macos-15-intel）
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-15-intel
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run test
+      - name: Build Deskling.app and DMG
+        working-directory: apps/deskling
+        run: bun run installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deskling-macos-${{ inputs.runner }}
+          path: apps/deskling/src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error

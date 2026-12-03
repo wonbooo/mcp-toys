@@ -1,0 +1,10 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/probe.log
+cargo-check.log
+*.log
+screen.png
+crop.png
+public/pet.webm

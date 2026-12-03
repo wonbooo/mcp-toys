@@ -1,0 +1,34 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/probe.log
+*.log
+screen.png
+menu.png
+sleep.png
+state.png
+chat*.png
+# 内置宠物素材首次启动从 GitHub Releases 下载，仓库只保留索引
+public/pets/lulu/
+public/pets/*/anim/*.webm
+spike/node_modules/
+spike/dist/
+spike/src-tauri/target/
+spike/src-tauri/gen/
+.fla-test/
+fla-*.json
+pipeline/work/
+.tools/
+
+# 安装包用的便携运行时（构建前生成）
+runtime/
+
+installer-assets/
+
+dist-installer/
+dist-assets/
+
+# FreeLLMAPI 运行时由首次启动从 npm 下载，仓库只保留来源说明
+freellmapi/*
+!freellmapi/NOTICE.md

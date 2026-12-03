@@ -4,6 +4,7 @@
 
 - `servers/<短横线名>/` 放一个独立的 MCP server。
 - `packages/<短横线名>/` 放共享库。
+- `apps/<短横线名>/` 放带界面的应用（如桌宠），不是 MCP server。
 - 不要把 MCP server 放到 `packages/`。
 
 ## 包
@@ -21,6 +22,14 @@
 3. 写 `tsconfig.json`，继承 `../../tsconfig.base.json`。
 4. 需要别的工作区包时，依赖版本写 `workspace:*`。
 5. 在仓库根目录执行 `bun install`。
+
+## 新增一个应用
+
+应用按 `servers` 同样的规则建包（目录名即包名、`private: true`、tsconfig 继承 `../../tsconfig.base.json`），另外：
+
+1. 在根 `package.json` 的 `workspaces` 里保留 `apps/*`，并在 `typecheck` 里加上应用的 tsconfig。
+2. 应用的构建产物和 vendored 依赖在 `biome.json` 的 `files.includes` 里排除。
+3. 应用自己的运行命令（如 `bunx tauri dev`）在应用目录里执行。
 
 ## 格式与检查
 

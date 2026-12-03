@@ -1,0 +1,17 @@
+[package]
+name = "deskling-spike"
+version = "0.1.0"
+description = "Deskling Tauri spike: transparent window, click-through, 60fps move"
+edition = "2021"
+
+[lib]
+name = "deskling_spike_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
