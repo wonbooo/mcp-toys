@@ -1,9 +1,10 @@
 /**
  * 构建当前平台的安装包：
- *   1. 准备便携素材管线（不包含 Node/Bun/ffmpeg，也不再内置宠物素材）
- *   2. Windows 用 tauri build --no-bundle + NSIS；macOS/Linux 用 Tauri bundler
+ *   1. 安装语音 sidecar 依赖（voice/bun.lock）
+ *   2. 准备便携素材管线（不包含 Node/Bun/ffmpeg，也不再内置宠物素材）
+ *   3. Windows 用 tauri build --no-bundle + NSIS；macOS/Linux 用 Tauri bundler
  *      （.app/.dmg、.deb/.AppImage）
- *   3. Node/Bun/ffmpeg 和宠物素材由应用首次启动下载
+ *   4. Node/Bun/ffmpeg 和宠物素材由应用首次启动下载
  *
  * Windows 可以用 MAKENSIS 环境变量指定 makensis.exe。
  */
@@ -17,10 +18,10 @@ const OUT = join(APP_ROOT, 'dist-installer');
 const SCRIPT = join(APP_ROOT, 'src-tauri', 'windows', 'deskling-installer.nsi');
 const WEBVIEW_URL = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
 
-function run(command, args, label) {
+function run(command, args, label, cwd = APP_ROOT) {
   console.log(`\n== ${label} ==`);
   execFileSync(command, args, {
-    cwd: APP_ROOT,
+    cwd,
     stdio: 'inherit',
     shell: false,
     // 安装包不内置宠物素材和运行时；vite/prepare-runtime 都读这个开关。
@@ -70,6 +71,9 @@ async function ensureWebView2() {
   console.log('WebView2 bootstrapper ->', target);
 }
 
+// 语音 sidecar 是独立的小包，不在根 workspace 里；干净 checkout（CI / 新机器）
+// 没有 voice/node_modules，Tauri 打包资源时会直接报 GlobPathNotFound。
+run(process.execPath, ['install', '--frozen-lockfile'], '安装语音依赖', join(APP_ROOT, 'voice'));
 run(process.execPath, ['run', 'prepare:runtime'], '准备素材管线');
 if (process.platform === 'win32') {
   await ensureWebView2();
