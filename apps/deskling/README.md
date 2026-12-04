@@ -46,7 +46,7 @@ bun run installer
 
 应用数据目录：Windows `%APPDATA%\com.deskling.app`，macOS `~/Library/Application Support/com.deskling.app`，Linux `~/.local/share/com.deskling.app`。
 
-网络不可用时首次启动会提示下载失败，可以稍后重试；宠物素材没准备好之前不会进入主界面。FreeLLMAPI 下载失败时宠物仍可使用，AI 聊天会提示路由未就绪，可在「准备素材 / 运行环境」窗口重试。安装包目前未签名：Windows 会提示 SmartScreen，macOS 首次打开需要右键「打开」或在系统设置里放行，Linux AppImage 需要 `libfuse2`（或加 `--appimage-extract` 运行）。
+网络不可用时首次启动会提示下载失败，可以稍后重试；宠物素材没准备好之前不会进入主界面。FreeLLMAPI 下载失败时宠物仍可使用，AI 聊天会提示路由未就绪，可在「准备素材 / 运行环境」窗口重试。安装包没有 Apple 开发者证书：Windows 会提示 SmartScreen；macOS 构建用 ad-hoc 签名（未公证），首次打开需要在「系统设置 → 隐私与安全性」里点「仍要打开」，或先执行 `xattr -dr com.apple.quarantine /Applications/Deskling.app`；Linux AppImage 需要 `libfuse2`（或加 `--appimage-extract` 运行）。
 
 ### 平台差异
 
@@ -228,7 +228,7 @@ scripts/cdp/          经 WebView2 CDP 驱动真实 UI 的联调脚本
 - 设置里的「停靠角落/边距」是启动锚点，不记住用户拖到的临时位置；「按到期排序」会清除手动顺序。
 - 字号设置按 10–34px 的常用文字逐档放大，不缩放按钮/面板尺寸；极端 1.3× 时个别窄行可能拥挤。
 - 设置/记录窗口是预创建窗口，关闭按钮只隐藏；强制结束应用时 sidecar 可能残留（同 FreeLLMAPI）。
-- 安装包未做代码签名；Windows SmartScreen / macOS Gatekeeper 可能提示未知发布者。首次安装会按 Tauri 默认策略检查/安装 WebView2（仅 Windows）。
+- 安装包没有做 Developer ID 签名和公证；macOS 构建做 ad-hoc 签名（Apple Silicon 必需），Windows SmartScreen / macOS Gatekeeper 仍可能提示未知发布者。首次安装会按 Tauri 默认策略检查/安装 WebView2（仅 Windows）。
 - macOS 使用 accessory 激活策略（不显示 Dock 图标）；macOS/Linux 暂无离线语音识别，Linux 暂无前台应用感知。
 - Linux 原生 Wayland 不允许读取全局指针和任意定位窗口；有 XWayland 时会自动切 X11，纯 Wayland 下命中穿透和拖拽甩抛会退化。
 - Linux AppImage 通过 `bundleMediaFramework` 内置 GStreamer 插件（体积约 +12 MB）；不内置时 WebKit 找不到 `appsink`，宠物视频无法解码。
