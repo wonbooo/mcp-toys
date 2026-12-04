@@ -16,6 +16,14 @@
 
 开发规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
+## 服务
+
+- `servers/zentao-v2-mcp`：禅道 v2 API 的 MCP server，默认只读，可开启全部写操作；工具和配置见 [`servers/zentao-v2-mcp/README.md`](servers/zentao-v2-mcp/README.md)。
+
+## 共享库
+
+- `packages/zentao-client`：禅道 v2 API 客户端和完整端点目录，可被 MCP、CLI 或其他代码复用。
+
 ## 应用
 
 - `apps/deskling`：桌面宠物（Tauri 2 + React）。在 `apps/deskling` 里执行 `bunx tauri dev` 启动，需要 Rust MSVC 工具链和 WebView2。动画素材在 `public/pets/<包>/anim/*.webm`，默认宠物为 Lulu（`apps/deskling/public/pets/lulu`）。绿幕视频转透明动画的素材管线见 [`apps/deskling/pipeline/README.md`](apps/deskling/pipeline/README.md)，本机 HTTP 控制接口见 [`apps/deskling/API.md`](apps/deskling/API.md)。
