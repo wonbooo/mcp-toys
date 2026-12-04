@@ -32,6 +32,12 @@ jobs:
           # 不设置这个变量 Tauri 会完全跳过签名。
           APPLE_SIGNING_IDENTITY: "-"
         run: bun run installer
+      - name: Verify HEVC alpha encoder
+        run: |
+          HELPER="apps/deskling/src-tauri/target/release/bundle/macos/Deskling.app/Contents/Resources/runtime/hevc-alpha"
+          test -x "$HELPER"
+          file "$HELPER"
+          codesign -dv --verbose=2 "$HELPER" 2>&1
       - name: Verify code signature
         run: |
           APP="apps/deskling/src-tauri/target/release/bundle/macos/Deskling.app"

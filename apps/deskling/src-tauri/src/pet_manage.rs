@@ -213,6 +213,7 @@ pub fn pet_save_config(
     }
     fs::write(storage.config_path(), text).map_err(|error| format!("写入配置失败：{error}"))?;
     let anim = storage.anim_dir();
+    let mov_dir = anim.parent().map(|root| root.join(crate::hevc::MOV_DIR));
     for name in delete_assets {
         if !valid_asset_name(&name) {
             continue;
@@ -220,6 +221,12 @@ pub fn pet_save_config(
         let path = anim.join(format!("{name}.webm"));
         if path.is_file() {
             let _ = fs::remove_file(path);
+        }
+        if let Some(dir) = &mov_dir {
+            let path = dir.join(format!("{name}.mov"));
+            if path.is_file() {
+                let _ = fs::remove_file(path);
+            }
         }
     }
     emit_pack_changed(&app, &pack);
@@ -389,6 +396,19 @@ fn add_actions_blocking(
     let work_pack = format!("import-{}", pack.chars().take(40).collect::<String>());
     let result = (|| {
         run_pipeline(&app, &work_pack, &staging, storage.anim_dir())?;
+        if cfg!(target_os = "macos") {
+            let pack_root = storage.anim_dir().parent().ok_or("动画目录无效")?;
+            crate::hevc::convert_pack(
+                &app,
+                pack_root,
+                &std::sync::atomic::AtomicBool::new(false),
+                |done, total, message| {
+                    if done == total || done % 10 == 0 {
+                        emit_log(&app, &format!("{message}（{done}/{total}）"));
+                    }
+                },
+            )?;
+        }
         if let Some(parent) = storage.config_path().parent() {
             fs::create_dir_all(parent).map_err(|error| format!("创建配置目录失败：{error}"))?;
         }
@@ -401,6 +421,10 @@ fn add_actions_blocking(
         for name in &names {
             let path = storage.anim_dir().join(format!("{name}.webm"));
             let _ = fs::remove_file(path);
+            if let Some(root) = storage.anim_dir().parent() {
+                let _ =
+                    fs::remove_file(root.join(crate::hevc::MOV_DIR).join(format!("{name}.mov")));
+            }
         }
         return Err(error.clone());
     }

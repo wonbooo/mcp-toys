@@ -305,6 +305,28 @@ pub fn system_ffmpeg() -> Option<PathBuf> {
     }
 }
 
+pub fn system_ffprobe() -> Option<PathBuf> {
+    system_tool(&executable("ffprobe"))
+}
+
+/// macOS 的 HEVC-with-Alpha 编码器（随安装包提供）。
+/// 其他平台只放了占位文件，返回 None，避免误执行。
+pub fn hevc_helper(app: &AppHandle) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    if let Ok(path) = std::env::var("DESKLING_HEVC_ALPHA") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    roots(app)
+        .into_iter()
+        .map(|root| root.join("hevc-alpha"))
+        .find(|path| path.is_file())
+}
+
 /// 设置页/首启引导用的运行时状态。
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]

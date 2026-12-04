@@ -158,6 +158,10 @@ type ImportedPetInfo = {
 };
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+// WKWebView 不认 VP9-alpha WebM；macOS 首启会把动画转成 HEVC-with-Alpha mov。
+const IS_MAC = typeof navigator !== 'undefined' && navigator.userAgent.includes('Macintosh');
+const ANIM_DIR = IS_MAC ? 'anim-mac' : 'anim';
+const ANIM_EXT = IS_MAC ? 'mov' : 'webm';
 const importedDirs = new Map<string, string>();
 let importedPacksPromise: Promise<PetPackInfo[]> | null = null;
 
@@ -675,13 +679,13 @@ export function animUrl(name: string, pack = 'lulu'): string {
   const id = safePack(pack);
   const dir = importedDirs.get(id);
   if (dir && isTauri) {
-    return convertFileSrc(`${dir.replace(/[/]+$/, '')}/anim/${name}.webm`);
+    return convertFileSrc(`${dir.replace(/[/]+$/, '')}/${ANIM_DIR}/${name}.${ANIM_EXT}`);
   }
   const overlay = overlayInfoByPack.get(id);
   if (overlay && overlay.assets.has(name) && isTauri) {
-    return convertFileSrc(`${overlay.dir.replace(/[/]+$/, '')}/anim/${name}.webm`);
+    return convertFileSrc(`${overlay.dir.replace(/[/]+$/, '')}/${ANIM_DIR}/${name}.${ANIM_EXT}`);
   }
-  return `/pets/${id}/anim/${encodeURIComponent(name)}.webm`;
+  return `/pets/${id}/${ANIM_DIR}/${encodeURIComponent(name)}.${ANIM_EXT}`;
 }
 
 export function accessoryOf(config: PetConfig): AccessoryConfig | undefined {

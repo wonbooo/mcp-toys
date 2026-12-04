@@ -9,7 +9,7 @@
 需要 Bun、Rust，以及各平台的 Tauri 系统依赖：
 
 - **Windows**：WebView2（安装版会自动处理）
-- **macOS**：Xcode Command Line Tools
+- **macOS**：Xcode Command Line Tools（本地构建时也用它编译 HEVC 编码器）
 - **Linux（Ubuntu / Debian）**：`libwebkit2gtk-4.1-dev`、`build-essential`、`curl`、`wget`、`file`、`libxdo-dev`、`libssl-dev`、`libayatana-appindicator3-dev`、`librsvg2-dev`、`patchelf`
 
 ```bash
@@ -18,7 +18,7 @@ bun install
 bunx tauri dev
 ```
 
-首次编译需要几分钟。窗口默认落在右下角，不进任务栏；托盘图标右键有显示/隐藏/退出。语音输入需要麦克风。开发版首次启动也会下载宠物素材和运行时到应用数据目录，和安装版一致。
+首次编译需要几分钟。窗口默认落在右下角，不进任务栏；托盘图标右键有显示/隐藏/退出。语音输入需要麦克风。开发版首次启动也会下载宠物素材和运行时到应用数据目录，和安装版一致；macOS 还会在本机把动画转成 HEVC（不额外下载）。
 
 Linux 会话如果是 Wayland 且存在 XWayland（`DISPLAY` 非空），应用会自动用 `GDK_BACKEND=x11` 启动，否则退化为原生 Wayland：宠物还能点，但透明区域会挡住鼠标，拖拽甩抛/漫游也不可靠。
 
@@ -35,9 +35,10 @@ bun run installer
 - **macOS**：`src-tauri/target/release/bundle/macos/Deskling.app` 和 `bundle/dmg/*.dmg`
 - **Linux**：`src-tauri/target/release/bundle/deb/*.deb` 和 `bundle/appimage/*.AppImage`
 
-安装包只包含应用和 voice / 素材管线，**不内置宠物素材、FreeLLMAPI 路由器和 Node/Bun/ffmpeg**。组件由应用**首次启动**时在引导窗口里下载：
+安装包只包含应用、voice / 素材管线，以及 macOS 的 HEVC 编码器，**不内置宠物素材、FreeLLMAPI 路由器和 Node/Bun/ffmpeg**。组件由应用**首次启动**时在引导窗口里下载：
 
 - 宠物素材包：从 GitHub Releases 读取 `manifest.json`，校验 sha256 后解压到应用数据目录的 `pets/lulu`
+- macOS 透明动画：WKWebView 不支持 VP9-alpha WebM（透明区域会变黑），首启会用随包的 Swift 编码器（AVFoundation）把 `pets/lulu/anim/*.webm` 转成 `pets/lulu/anim-mac/*.mov`（HEVC-with-Alpha）；转换在本机完成，不需要额外下载
 - FreeLLMAPI 路由器：从 npm 下载 `dsh-freellmapi@1.2.12` 的 tarball，校验 sha256 后解出 vendor（`server-dist` / `node_modules` / `client-dist`）到 `freellmapi/vendor-1.2.12`
 - Node >= 22.13：系统有可用版本就用系统版本（PATH、Homebrew、nvm、`~/.bun` 等常见位置），否则下载 Node 22.13 官方包到 `runtime/node`
 - Bun 1.4.2：系统有就用，否则下载便携 Bun 到 `runtime/bun`
@@ -76,7 +77,7 @@ bun scripts/publish-assets.mjs 1.0.0
 
 ## 当前能力
 
-- **动画**：宠物包里的 `anim/*.webm`（VP9-alpha），A/B 双视频交叉淡入，按池随机续播；支持多套睡姿（素材镜像）。内置 Lulu 首次启动下载到应用数据目录，自定义包放 `public/pets/<包>/anim/`。
+- **动画**：宠物包里的 `anim/*.webm`（VP9-alpha），A/B 双视频交叉淡入，按池随机续播；支持多套睡姿（素材镜像）。Windows/Linux 直接播 WebM，macOS 播首启生成的 `anim-mac/*.mov`（HEVC-with-Alpha）。内置 Lulu 首次启动下载到应用数据目录，自定义包放 `public/pets/<包>/anim/`。
 - **素材管线**：`pipeline/` 把绿幕视频经「抠像 → 归一化 → 640×360 转码」变成播放资源，支持手工抠像覆盖与断点续跑；用法见 [`pipeline/README.md`](pipeline/README.md)。
 - **交互**：左键点击回应；拖拽弹簧跟手，松手甩出，重力/反弹/摩擦/落地挤压；**双击后拖拽进入弹弓**，拉距决定力度、方向与拉向相反；飞行中再点中（接到）按速度与体型计分，弹出 `+N` 与速度/大小信息卡并爆一圈粒子，计分的那次不再播普通点击；右键菜单含动作子菜单（显示名可在 `pet.jsonc` 的 `animations.labels` 配，`menu.actions=false` 可隐藏，睡觉入口仍保留）；点击可播合成短音效。
 - **工作状态联动**：聊天发送/工具调用/完成/出错时按宠物包 `animations.workStatus` 的六档索引播放思考、忙碌、整理、等待、成功、出错动画。
@@ -97,8 +98,8 @@ bun scripts/publish-assets.mjs 1.0.0
 - **系统资源**：CPU、内存、GPU 占用与显存、网络上下行速率/累计；CPU/内存/网络每秒刷新，GPU 每 2 秒采样，磁盘列表 15 秒缓存。浮层关闭后停止轮询。
 - **碎碎念**：空闲时按设置间隔（默认 90–240 秒）自动冒一句，结合待办/天气/时间段；可让 AI 生成（可设概率，失败回落配置台词）；自动念出来。
 - **换装 / 宠物包**：`pet.jsonc` 支持 `outfits`（动画池/尺寸/贴图配饰）和 `assetPack`（多个宠物包共用素材）；默认包为 Lulu，首次启动下载到 `%APPDATA%\com.deskling.app\pets\lulu`，其他包可按同样结构自行添加。
-- **导入宠物**：设置 → 宠物 → 导入新宠物，选择视频文件夹；自动按文件名分到待机/点击/拖拽/转身/移动/睡觉/工作状态，绿幕 mp4 会直接跑抠像→归一化→640×360 转码，生成 `pet.jsonc` 并存到应用数据目录，通过 Tauri asset 协议播放。原始视频导入需要 Bun 与 ffmpeg。
-- **宠物管理**：设置 → 宠物列出所有宠物包；导入的宠物可删除，默认 Lulu 和内置包不能删。选中宠物后可以增删动作：添加时选择 mp4/mov/webm 并指定待机/点击/拖拽/转身/移动/睡觉/工作状态/分类池；删除会从所有池移除，导入包/用户覆盖里已无引用的 webm 会一起删除。内置宠物的修改写入 `%APPDATA%\com.deskling.app\overlays\<pack>`，可一键恢复原版动作。
+- **导入宠物**：设置 → 宠物 → 导入新宠物，选择视频文件夹；自动按文件名分到待机/点击/拖拽/转身/移动/睡觉/工作状态，绿幕 mp4 会直接跑抠像→归一化→640×360 转码，生成 `pet.jsonc` 并存到应用数据目录，通过 Tauri asset 协议播放。原始视频导入需要 Bun 与 ffmpeg；macOS 导入完成后会再转一份 HEVC `.mov`（`anim-mac/`）。
+- **宠物管理**：设置 → 宠物列出所有宠物包；导入的宠物可删除，默认 Lulu 和内置包不能删。选中宠物后可以增删动作：添加时选择 mp4/mov/webm 并指定待机/点击/拖拽/转身/移动/睡觉/工作状态/分类池；删除会从所有池移除，导入包/用户覆盖里已无引用的 webm 会一起删除。内置宠物的修改写入 `%APPDATA%\com.deskling.app\overlays\<pack>`，可一键恢复原版动作。macOS 上新增动作也会同时生成 `anim-mac/*.mov`。
 - **多宠物**：设置页最多再加 2 只陪玩，各自一个透明窗口（pet-2 / pet-3），可独立选宠物包、换装、停靠角落和漫游；碎碎念/提醒/说梦话/前台感知只由主宠物负责，避免多只同时说话。
 - **前台应用联动**：可选读取当前前台进程名，在切换到代码编辑器、浏览器、聊天软件等时给一句本地气泡；窗口标题默认不交给 AI，打开「允许把窗口标题交给 AI」后才作为聊天/碎碎念背景。
 - **独立设置页**：`780×720` 独立窗口，分组：外观（字号）、宠物（包/换装/大小/位置/物理/动画池/漫游/梦话/前台）、语音、聊天、行为（人设/碎碎念间隔/记忆轮数/长期记忆/点击音效/系统通知/手机传感器）、模型服务、数据。保存写入 `settings.json`，宠物窗口即时重载。
@@ -168,11 +169,11 @@ scripts/cdp/          经 WebView2 CDP 驱动真实 UI 的联调脚本
 
 ## 素材说明
 
-`public/pets/` 只保留 `index.json`；默认宠物 Lulu 的 109 段透明动画不提交仓库，首次启动从 GitHub Releases 下载到 `%APPDATA%\com.deskling.app\pets\lulu`。素材生产流程见 [`pipeline/README.md`](pipeline/README.md)，发布素材包用 `bun scripts/publish-assets.mjs`。`public/memes/` 的 SVG 是 Deskling 自己画的简单占位表情。
+`public/pets/` 只保留 `index.json`；默认宠物 Lulu 的 109 段透明动画不提交仓库，首次启动从 GitHub Releases 下载到 `%APPDATA%\com.deskling.app\pets\lulu`。macOS 会在同目录生成 `anim-mac/*.mov`（HEVC-with-Alpha），不会进入素材包发布流程。素材生产流程见 [`pipeline/README.md`](pipeline/README.md)，发布素材包用 `bun scripts/publish-assets.mjs`。`public/memes/` 的 SVG 是 Deskling 自己画的简单占位表情。
 
 ## 实机验证（2026-11-27，Windows 11）
 
-以下 Windows 结果来自真机；Linux 已在 WSL2 中构建并跑通首启流程（见下一节），但还不是真实桌面环境；macOS 尚未构建验证。
+以下 Windows 结果来自真机；Linux 已在 WSL2 中构建并跑通首启流程（见下一节），但还不是真实桌面环境；macOS 已通过 GitHub Actions 构建并在 M5 上启动，透明动画改用 HEVC-with-Alpha，需等这次构建后再做真机确认。
 
 在 Windows 11、100% 缩放下经 WebView2 CDP / UI 实际操作验证：
 
@@ -206,7 +207,7 @@ scripts/cdp/          经 WebView2 CDP 驱动真实 UI 的联调脚本
 - **修掉的两个跨平台 Bug**：
   1. 隐藏窗口尚未被 GTK realize 时调用 `set_ignore_cursor_events` 触发 Tao `Option::unwrap()` panic；现在 Linux 下等窗口可见 500ms 后再操作。
   2. PowerShell `Compress-Archive` 生成的 zip 条目带反斜杠，Linux/macOS 会解成 `anim\xxx.webm` 这样的文件名，导致宠物包校验失败；解压时统一把 `\` 归一化为 `/`，并加了单测。
-- **尚不能覆盖**：WSLg 没有真实合成器/GPU/音频设备，无法验证透明窗口、点击穿透、拖拽甩抛、托盘和系统密钥环；macOS 需要 GitHub Actions 的 macOS runner 或真机才能构建验证。
+- **尚不能覆盖**：WSLg 没有真实合成器/GPU/音频设备，无法验证透明窗口、点击穿透、拖拽甩抛、托盘和系统密钥环；macOS 已用 GitHub Actions 构建并在 M5 上启动，透明动画（HEVC 转换）还需要新一轮构建验证。
 
 ## 已知问题
 
@@ -229,6 +230,7 @@ scripts/cdp/          经 WebView2 CDP 驱动真实 UI 的联调脚本
 - 字号设置按 10–34px 的常用文字逐档放大，不缩放按钮/面板尺寸；极端 1.3× 时个别窄行可能拥挤。
 - 设置/记录窗口是预创建窗口，关闭按钮只隐藏；强制结束应用时 sidecar 可能残留（同 FreeLLMAPI）。
 - 安装包没有做 Developer ID 签名和公证；macOS 构建做 ad-hoc 签名（Apple Silicon 必需），Windows SmartScreen / macOS Gatekeeper 仍可能提示未知发布者。首次安装会按 Tauri 默认策略检查/安装 WebView2（仅 Windows）。
+- macOS 首次准备会额外花几分钟把 109 段动画转成 HEVC，产物约占 150 MB；转换失败会在引导窗口显示具体错误，重试会跳过已完成的部分。
 - macOS 使用 accessory 激活策略（不显示 Dock 图标）；macOS/Linux 暂无离线语音识别，Linux 暂无前台应用感知。
 - Linux 原生 Wayland 不允许读取全局指针和任意定位窗口；有 XWayland 时会自动切 X11，纯 Wayland 下命中穿透和拖拽甩抛会退化。
 - Linux AppImage 通过 `bundleMediaFramework` 内置 GStreamer 插件（体积约 +12 MB）；不内置时 WebKit 找不到 `appsink`，宠物视频无法解码。

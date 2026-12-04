@@ -430,6 +430,19 @@ fn import_blocking(
         if outputs == 0 {
             return Err("素材管线没有产出 webm".to_string());
         }
+        if cfg!(target_os = "macos") {
+            emit_log(&app, "macOS：正在生成 HEVC 透明动画…");
+            crate::hevc::convert_pack(
+                &app,
+                &pack_dir,
+                &std::sync::atomic::AtomicBool::new(false),
+                |done, total, message| {
+                    if done == total || done % 10 == 0 {
+                        emit_log(&app, &format!("{message}（{done}/{total}）"));
+                    }
+                },
+            )?;
+        }
         emit_log(&app, &format!("转码完成：{outputs} 个动画，写入配置…"));
         fs::write(pack_dir.join("pet.jsonc"), config)
             .map_err(|error| format!("写入宠物配置失败：{error}"))?;

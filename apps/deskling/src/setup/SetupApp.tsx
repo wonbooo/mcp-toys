@@ -162,7 +162,8 @@ export function SetupApp() {
         <p className="mt-1 text-[12px] leading-relaxed text-[rgba(43,43,43,0.55)]">
           首次启动需要下载宠物素材、FreeLLMAPI 路由器和本地运行时。素材来自 GitHub
           Releases，路由器来自 npm，运行时来自 Node.js、Bun 和 ffmpeg
-          的官方/发行版静态构建；只在第一次准备，之后直接启动。
+          的官方/发行版静态构建；只在第一次准备，之后直接启动。macOS 还会把动画转成
+          HEVC，透明背景才能正常显示。
         </p>
       </header>
 
@@ -233,7 +234,9 @@ export function SetupApp() {
           {status?.ready
             ? '全部准备完成。'
             : missing.length > 0
-              ? `还差 ${missing.length} 项，共约 ${missingMb} MB。`
+              ? missingMb > 0
+                ? `还差 ${missing.length} 项，共约 ${missingMb} MB。`
+                : `还差 ${missing.length} 项。`
               : busy
                 ? '正在准备…'
                 : ''}

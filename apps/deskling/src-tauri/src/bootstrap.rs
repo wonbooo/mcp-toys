@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::hevc;
 use crate::runtime;
 
 pub const PET_PACK: &str = "lulu";
@@ -276,12 +277,18 @@ pub fn pets_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| format!("无法定位应用数据目录：{error}"))
 }
 
-pub fn pet_ready(app: &AppHandle) -> bool {
-    let downloaded = pets_dir(app)
-        .map(|dir| dir.join(PET_PACK).join("pet.jsonc").is_file())
-        .unwrap_or(false);
-    if downloaded {
-        return true;
+/// 下载目录里的宠物包（首启装好的或用户手动放进来的）。
+pub fn downloaded_pet_dir(app: &AppHandle) -> Option<PathBuf> {
+    pets_dir(app)
+        .ok()
+        .map(|dir| dir.join(PET_PACK))
+        .filter(|dir| dir.join("pet.jsonc").is_file())
+}
+
+/// 宠物包目录：优先下载目录，开发模式下回落到 public/pets。
+pub fn pet_dir(app: &AppHandle) -> Option<PathBuf> {
+    if let Some(dir) = downloaded_pet_dir(app) {
+        return Some(dir);
     }
     #[cfg(debug_assertions)]
     {
@@ -292,10 +299,51 @@ pub fn pet_ready(app: &AppHandle) -> bool {
             .join("pets")
             .join(PET_PACK);
         if dev.join("pet.jsonc").is_file() {
-            return true;
+            return Some(dev);
         }
     }
-    false
+    None
+}
+
+pub fn pet_ready(app: &AppHandle) -> bool {
+    pet_dir(app).is_some()
+}
+
+/// macOS 上所有 WebM 都要有对应的 HEVC mov，宠物才会透明显示。
+fn pet_mov_ready(app: &AppHandle) -> bool {
+    if !cfg!(target_os = "macos") {
+        return true;
+    }
+    let Some(pack) = pet_dir(app) else {
+        return false;
+    };
+    let anim = pack.join("anim");
+    let mov = pack.join(hevc::MOV_DIR);
+    let Ok(entries) = fs::read_dir(&anim) else {
+        return false;
+    };
+    let mut total = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_none_or(|extension| !extension.eq_ignore_ascii_case("webm"))
+        {
+            continue;
+        }
+        total += 1;
+        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
+            return false;
+        };
+        let target = mov.join(format!("{stem}.mov"));
+        let Ok(meta) = fs::metadata(&target) else {
+            return false;
+        };
+        if !meta.is_file() || meta.len() == 0 {
+            return false;
+        }
+    }
+    total > 0
 }
 
 fn node_ready(app: &AppHandle) -> bool {
@@ -326,6 +374,7 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
     let bun = bun_ready(app);
     let ffmpeg = ffmpeg_ready(app);
     let pipeline = pipeline_ready(app);
+    let pet_mov = pet_mov_ready(app);
 
     let pet_detail = if pet {
         pets_dir(app)
@@ -338,7 +387,7 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
         None
     };
 
-    let items = vec![
+    let mut items = vec![
         BootstrapItem {
             id: "pets".into(),
             label: "宠物素材包（Lulu）".into(),
@@ -392,6 +441,25 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
         },
     ];
 
+    if cfg!(target_os = "macos") {
+        let mov_detail = if pet_mov {
+            pet_dir(app)
+                .map(|dir| dir.join(hevc::MOV_DIR).to_string_lossy().to_string())
+        } else {
+            Some("首次需要把 WebM 转成 HEVC，约几分钟".to_string())
+        };
+        items.insert(
+            1,
+            BootstrapItem {
+                id: "pets-mov".into(),
+                label: "macOS 透明动画".into(),
+                ready: pet_mov,
+                detail: mov_detail,
+                required: true,
+            },
+        );
+    }
+
     let running = app
         .try_state::<BootstrapState>()
         .map(|state| state.running.load(Ordering::SeqCst))
@@ -399,8 +467,8 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
 
     BootstrapStatus {
         // 素材管线随安装包提供、不参与下载；缺失时不让首启流程卡死。
-        ready: pet && node && freellmapi && bun && ffmpeg,
-        pet_ready: pet,
+        ready: pet && pet_mov && node && freellmapi && bun && ffmpeg,
+        pet_ready: pet && pet_mov,
         running,
         items,
     }
@@ -434,7 +502,7 @@ pub fn bootstrap_cancel(state: State<'_, BootstrapState>) {
 
 #[tauri::command]
 pub fn bootstrap_enter(app: AppHandle) -> Result<(), String> {
-    if !pet_ready(&app) {
+    if !pet_ready(&app) || !pet_mov_ready(&app) {
         return Err("宠物素材还没准备好".into());
     }
     show_pet(&app);
@@ -522,6 +590,55 @@ async fn run(app: &AppHandle, cancel: Arc<AtomicBool>) -> BootstrapDone {
     if !cancel.load(Ordering::SeqCst) && !ffmpeg_ready(app) {
         if let Err(error) = install_ffmpeg(app, &client, &cancel).await {
             errors.push(format!("ffmpeg：{error}"));
+        }
+    }
+
+    // WKWebView 不支持 WebM alpha；ffmpeg 就绪后把宠物动画转成 HEVC mov。
+    if cfg!(target_os = "macos")
+        && !cancel.load(Ordering::SeqCst)
+        && pet_ready(app)
+        && !pet_mov_ready(app)
+        && ffmpeg_ready(app)
+    {
+        let label = "macOS 透明动画";
+        if let Some(dir) = pet_dir(app) {
+            emit_progress(
+                app,
+                "pets-mov",
+                label,
+                "extract",
+                0,
+                None,
+                Some("正在把 WebM 转成 HEVC，首次需要几分钟…".into()),
+            );
+            let handle = app.clone();
+            let stop = cancel.clone();
+            let result = tauri::async_runtime::spawn_blocking(move || {
+                hevc::convert_pack(&handle, &dir, &stop, |done, total, message| {
+                    emit_progress(
+                        &handle,
+                        "pets-mov",
+                        label,
+                        "extract",
+                        done,
+                        Some(total),
+                        Some(message.to_string()),
+                    );
+                })
+            })
+            .await;
+            match result {
+                Ok(Ok(())) => emit_progress(app, "pets-mov", label, "done", 0, None, None),
+                Ok(Err(error)) => {
+                    emit_progress(app, "pets-mov", label, "error", 0, None, Some(error.clone()));
+                    errors.push(format!("macOS 透明动画：{error}"));
+                }
+                Err(error) => {
+                    let message = format!("转换任务失败：{error}");
+                    emit_progress(app, "pets-mov", label, "error", 0, None, Some(message.clone()));
+                    errors.push(message);
+                }
+            }
         }
     }
 

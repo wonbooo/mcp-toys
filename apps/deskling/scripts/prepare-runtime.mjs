@@ -4,11 +4,21 @@
  *   runtime/bun/bun.exe
  *   runtime/ffmpeg/ffmpeg.exe + ffprobe.exe
  *   runtime/pipeline/*.ts
+ *   runtime/hevc-alpha（macOS 的 HEVC-with-Alpha 编码器）
  *
  * 运行时目录不入库；构建安装包前跑 `bun run prepare:runtime`。
  * 可用 NODE_BINARY / BUN / FFMPEG_BIN / FFPROBE_BIN 覆盖来源。
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const APP_ROOT = resolve(import.meta.dir, '..');
@@ -114,5 +124,48 @@ for (const file of [
   cpSync(join(APP_ROOT, 'pipeline', file), join(RUNTIME, 'pipeline', file));
 }
 console.log('pipeline: copied TypeScript sources');
+
+// macOS 的 WKWebView 不支持 VP9-alpha WebM，首启时会把下载的 WebM 转成
+// HEVC-with-Alpha .mov；编码器用 AVFoundation，必须在 macOS 上编译。
+const hevcHelper = join(RUNTIME, 'hevc-alpha');
+if (process.platform === 'darwin') {
+  // 跟 Tauri 的 minimumSystemVersion 对齐：Intel 10.15，Apple Silicon 11.0。
+  const swiftTarget = `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macosx${
+    process.arch === 'arm64' ? '11.0' : '10.15'
+  }`;
+  try {
+    execFileSync(
+      'xcrun',
+      [
+        'swiftc',
+        '-O',
+        '-suppress-warnings',
+        '-target',
+        swiftTarget,
+        '-framework',
+        'AVFoundation',
+        '-framework',
+        'CoreVideo',
+        '-framework',
+        'VideoToolbox',
+        join(APP_ROOT, 'macos', 'hevc_alpha_encoder.swift'),
+        '-o',
+        hevcHelper,
+      ],
+      { stdio: 'inherit' },
+    );
+    // Apple Silicon 只允许带有效签名的可执行文件；本地编译默认是 ad-hoc。
+    execFileSync('codesign', ['--force', '--sign', '-', hevcHelper], { stdio: 'inherit' });
+    console.log('hevc-alpha: compiled');
+  } catch (error) {
+    throw new Error(
+      `编译 macOS HEVC 编码器失败；需要安装 Xcode Command Line Tools（xcode-select --install）。\n${error}`,
+    );
+  }
+} else {
+  // 资源映射要求文件存在；其他平台不会执行它，放一个空文件即可。
+  writeFileSync(hevcHelper, '');
+  console.log('hevc-alpha: skipped (macOS only)');
+}
 
 console.log('\nruntime ready:', RUNTIME);

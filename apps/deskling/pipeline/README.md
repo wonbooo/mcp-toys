@@ -2,7 +2,7 @@
 
 从 AI 生成的绿幕视频，到能直接播放的 640×360 透明 WebM。脚本用 Bun + TypeScript，只依赖 `ffmpeg` / `ffprobe`。
 
-移植自 [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的素材链（MIT），去掉了水印填充、HEVC/mov 和 GIF 预览这几个 Deskling 用不到的步骤。
+移植自 [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的素材链（MIT），去掉了水印填充和 GIF 预览。管线只产出 WebM；macOS 首启再由应用把 WebM 转成 HEVC-with-Alpha `.mov`（见 [`../macos/`](../macos/)），因为 WKWebView 不支持 WebM alpha。
 
 ## 依赖
 
@@ -158,14 +158,14 @@ bun pipeline/cli.ts check public/pets/lulu/anim/待机呼吸休闲.webm
 
 ## 与 dsh-pet 素材链的差异
 
-| dsh-pet                          | Deskling                                            |
-| -------------------------------- | --------------------------------------------------- |
-| `watermark_step01.py` 去固定水印 | 不做；源视频有固定水印请先去水印再放入 `source/`    |
-| `chroma_step02.py`（numpy）      | `pipeline/chroma.ts`（TS 逐像素，同一套 HSV 规则）  |
-| `pr_import_step02.py`            | `pipeline/pr.ts`                                    |
-| `normalize_step03.py`            | `pipeline/normalize.ts`（尺寸/帧率用 ffprobe 探测） |
-| `encode_thumbs.py`               | `pipeline/encode.ts`                                |
-| HEVC/mov、GIF 预览               | 不做（Deskling 只跑 WebView2/Chromium）             |
+| dsh-pet                          | Deskling                                                           |
+| -------------------------------- | ------------------------------------------------------------------ |
+| `watermark_step01.py` 去固定水印 | 不做；源视频有固定水印请先去水印再放入 `source/`                   |
+| `chroma_step02.py`（numpy）      | `pipeline/chroma.ts`（TS 逐像素，同一套 HSV 规则）                 |
+| `pr_import_step02.py`            | `pipeline/pr.ts`                                                   |
+| `normalize_step03.py`            | `pipeline/normalize.ts`（尺寸/帧率用 ffprobe 探测）                |
+| `encode_thumbs.py`               | `pipeline/encode.ts`                                               |
+| GIF 预览                         | 不做；HEVC/mov 由 macOS 首启转换（`../macos/`），管线仍只产出 WebM |
 
 工作区默认顺序处理；素材多时可以开多个终端按包并行，或后续加 worker。断点续跑默认开启，重做单段时删掉对应 `step02/03/04` 文件即可（或 `--force`）。
 

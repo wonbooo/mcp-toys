@@ -140,6 +140,7 @@
     },
     "resources": {
       "../runtime/pipeline/**/*": "runtime/pipeline/",
+      "../runtime/hevc-alpha": "runtime/hevc-alpha",
       "../voice/server.mjs": "voice/server.mjs",
       "../voice/stt.ps1": "voice/stt.ps1",
       "../voice/package.json": "voice/package.json",

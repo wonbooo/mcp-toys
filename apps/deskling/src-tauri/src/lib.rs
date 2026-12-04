@@ -24,6 +24,7 @@ mod bootstrap;
 mod environment;
 mod foreground;
 mod freellmapi;
+mod hevc;
 mod memory;
 mod pet_import;
 mod pet_manage;
