@@ -136,6 +136,7 @@ function endpointId(rawPath: string, method: string): string {
   const prior = segments.at(-2) ?? "";
 
   if (resource === "files" && method === "post") return "files.rename";
+  if (resource === "files" && method === "get" && last.startsWith(":")) return "files.get";
   if (last.startsWith(":")) {
     return `${resource}.${actionForMethod(method, true)}`;
   }
@@ -190,7 +191,8 @@ function collectionKeyOf(
   method: string,
   lastRawSegment: string,
 ): string | undefined {
-  if (method !== "get" || lastRawSegment.startsWith(":")) return undefined;
+  if (method !== "get") return undefined;
+  if (lastRawSegment.startsWith(":")) return undefined;
   const schema = operation.responses?.["200"]?.content?.["application/json"]?.schema;
   const properties = schema?.properties ?? {};
   for (const [name, field] of Object.entries(properties)) {

@@ -18,12 +18,12 @@
 
 ## 服务
 
-- `servers/zentao-v2-mcp`：禅道 v2 API 的 MCP server，默认只读，可开启全部写操作；工具和配置见 [`servers/zentao-v2-mcp/README.md`](servers/zentao-v2-mcp/README.md)。
+- `servers/zentao-v2-mcp`：禅道 MCP server，覆盖需求、计划、发布、用例、用户、附件、评论和工作台查询；默认只读，可开启写操作。工具和配置见 [`servers/zentao-v2-mcp/README.md`](servers/zentao-v2-mcp/README.md)。
 - `servers/feishu-work-mcp`：飞书开放平台的 MCP server，包含消息、文档、评论、任务、日历、电子表格、多维表格、云空间、审批等 44 个工具；工具和配置见 [`servers/feishu-work-mcp/README.md`](servers/feishu-work-mcp/README.md)。
 
 ## 共享库
 
-- `packages/zentao-client`：禅道 v2 API 客户端和完整端点目录，可被 MCP、CLI 或其他代码复用。
+- `packages/zentao-client`：禅道 API 客户端，含 v2 端点目录、multipart 上传、附件读取和 v1 回退，可被 MCP、CLI 或其他代码复用。
 - `packages/feishu-client`：飞书 OpenAPI 客户端，含 tenant/user token、OAuth 登录、分页、上传下载和 IM/docx/comments/bitable/task/calendar/sheets/wiki/drive/approval 领域封装，可被 MCP、CLI 或其他代码复用。
 
 ## 应用

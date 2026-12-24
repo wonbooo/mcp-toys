@@ -39,10 +39,18 @@ export class ZentaoError extends Error {
   }
 }
 
-interface RequestOptions {
+export interface RequestOptions {
   query?: Record<string, QueryValue>;
   body?: unknown;
   auth?: boolean;
+  apiVersion?: "v1" | "v2";
+  responseType?: "json" | "binary";
+}
+
+export interface BinaryResponse {
+  bytes: Uint8Array;
+  contentType: string;
+  filename?: string;
 }
 
 export interface GetAllOptions {
@@ -133,11 +141,11 @@ export class HttpApi {
     return { items, total: total ?? items.length, truncated, pages };
   }
 
-  protected async request<T>(
-    method: HttpMethod,
-    path: string,
-    options: RequestOptions = {},
-  ): Promise<T> {
+  v1BaseUrl(): string {
+    return toApiVersion(this.config.baseUrl, "v1");
+  }
+
+  async request<T>(method: HttpMethod, path: string, options: RequestOptions = {}): Promise<T> {
     const useAuth = options.auth ?? true;
     const token = useAuth ? await this.currentToken() : undefined;
     let response = await this.send(method, path, options, token);
@@ -149,6 +157,9 @@ export class HttpApi {
       }
     }
 
+    if (options.responseType === "binary") {
+      return (await this.parseBinary(response)) as T;
+    }
     return this.parse<T>(response);
   }
 
@@ -200,16 +211,27 @@ export class HttpApi {
     options: RequestOptions,
     token: string | undefined,
   ): Promise<Response> {
-    const url = buildUrl(this.config.baseUrl, path, options.query);
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const baseUrl =
+      options.apiVersion === "v1" ? this.v1BaseUrl() : toApiVersion(this.config.baseUrl, "v2");
+    const url = buildUrl(baseUrl, path, options.query);
+    const headers: Record<string, string> = {
+      Accept: options.responseType === "binary" ? "*/*" : "application/json",
+    };
     if (token) headers.token = token;
-    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+
+    let body: string | FormData | undefined;
+    if (options.body instanceof FormData) {
+      body = options.body;
+    } else if (options.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(options.body);
+    }
 
     try {
       return await fetch(url, {
         method,
         headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        body,
         signal: AbortSignal.timeout(this.config.timeoutMs),
       });
     } catch (error) {
@@ -234,6 +256,40 @@ export class HttpApi {
       }
     }
 
+    this.throwIfFailed(response, body);
+    return body as T;
+  }
+
+  private async parseBinary(response: Response): Promise<BinaryResponse> {
+    const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+    if (contentType.includes("application/json")) {
+      const text = await response.text();
+      let body: unknown = {};
+      if (text) {
+        try {
+          body = JSON.parse(text);
+        } catch {
+          body = text;
+        }
+      }
+      this.throwIfFailed(response, body);
+      throw new ZentaoError("附件接口返回了 JSON，而不是文件内容。", {
+        kind: "api",
+        status: response.status,
+        detail: body,
+      });
+    }
+
+    this.throwIfFailed(response, undefined);
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    return {
+      bytes: buffer,
+      contentType,
+      filename: filenameFromDisposition(response.headers.get("content-disposition")),
+    };
+  }
+
+  private throwIfFailed(response: Response, body: unknown): void {
     if (response.status === 401) {
       throw new ZentaoError(
         "认证失败（401）：Token 可能已过期。请设置有效的 ZENTAO_TOKEN，或配置 ZENTAO_ACCOUNT/ZENTAO_PASSWORD 自动登录；也可以把 ZENTAO_BASE_URL 指向本机 token-relay。",
@@ -258,9 +314,15 @@ export class HttpApi {
         detail: body,
       });
     }
-
-    return body as T;
   }
+}
+
+export function toApiVersion(baseUrl: string, version: "v1" | "v2"): string {
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  if (/\/api\.php\/v[12]$/i.test(trimmed)) {
+    return trimmed.replace(/\/api\.php\/v[12]$/i, `/api.php/${version}`);
+  }
+  return trimmed;
 }
 
 function buildUrl(
@@ -286,4 +348,12 @@ function messageOf(body: unknown): string | undefined {
   }
   if (typeof body === "string" && body.trim()) return body.slice(0, 200);
   return undefined;
+}
+
+function filenameFromDisposition(value: string | null): string | undefined {
+  if (!value) return undefined;
+  const utf = /filename\*=UTF-8''([^;]+)/i.exec(value);
+  if (utf?.[1]) return decodeURIComponent(utf[1]);
+  const plain = /filename="?([^"]+)"?/i.exec(value);
+  return plain?.[1];
 }

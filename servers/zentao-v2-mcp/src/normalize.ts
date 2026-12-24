@@ -1,5 +1,20 @@
 import { asNumber, asString, idOf, isRecord, type Raw, truncate } from "zentao-client";
 
+export type EntityKind =
+  | "task"
+  | "bug"
+  | "story"
+  | "product"
+  | "project"
+  | "execution"
+  | "testcase"
+  | "testtask"
+  | "build"
+  | "release"
+  | "productplan"
+  | "user"
+  | "todo";
+
 export function summarizeProduct(raw: Raw) {
   return {
     id: idOf(raw.id),
@@ -16,9 +31,10 @@ export function summarizeProduct(raw: Raw) {
   };
 }
 
-export function summarizeProject(raw: Raw) {
+export function summarizeProject(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
   return {
-    id: idOf(raw.id),
+    id,
     name: asString(raw.name),
     code: asString(raw.code),
     status: asString(raw.status),
@@ -30,12 +46,14 @@ export function summarizeProject(raw: Raw) {
     po: asString(raw.PO),
     executions: asNumber(raw.executionCount),
     teamCount: asNumber(raw.teamCount),
+    url: entityUrl(webUrl, "project", id),
   };
 }
 
-export function summarizeExecution(raw: Raw) {
+export function summarizeExecution(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
   return {
-    id: idOf(raw.id),
+    id,
     name: asString(raw.name),
     project: idOf(raw.project),
     projectName: asString(raw.projectName),
@@ -50,6 +68,7 @@ export function summarizeExecution(raw: Raw) {
     estimate: asNumber(raw.totalEstimate),
     consumed: asNumber(raw.totalConsumed),
     left: asNumber(raw.totalLeft),
+    url: entityUrl(webUrl, "execution", id),
   };
 }
 
@@ -61,7 +80,7 @@ export function summarizeTask(raw: Raw, webUrl?: string) {
     status: asString(raw.status),
     subStatus: asString(raw.subStatus),
     pri: asNumber(raw.pri),
-    assignedTo: asString(raw.assignedTo),
+    assignedTo: accountOf(raw.assignedTo),
     assignedToName: asString(raw.assignedToRealName),
     execution: idOf(raw.execution),
     project: idOf(raw.project),
@@ -72,7 +91,7 @@ export function summarizeTask(raw: Raw, webUrl?: string) {
     left: asNumber(raw.left),
     progress: asNumber(raw.progress),
     deadline: asString(raw.deadline),
-    openedBy: asString(raw.openedBy),
+    openedBy: accountOf(raw.openedBy),
     openedDate: asString(raw.openedDate),
     lastEditedDate: asString(raw.lastEditedDate),
     url: entityUrl(webUrl, "task", id),
@@ -89,8 +108,8 @@ export function summarizeBug(raw: Raw, webUrl?: string) {
     severity: asNumber(raw.severity),
     pri: asNumber(raw.pri),
     type: asString(raw.type),
-    assignedTo: asString(raw.assignedTo),
-    openedBy: asString(raw.openedBy),
+    assignedTo: accountOf(raw.assignedTo),
+    openedBy: accountOf(raw.openedBy),
     product: idOf(raw.product),
     project: idOf(raw.project),
     execution: idOf(raw.execution),
@@ -98,7 +117,7 @@ export function summarizeBug(raw: Raw, webUrl?: string) {
     openedDate: asString(raw.openedDate),
     assignedDate: asString(raw.assignedDate),
     deadline: asString(raw.deadline),
-    resolvedBy: asString(raw.resolvedBy),
+    resolvedBy: accountOf(raw.resolvedBy),
     resolution: asString(raw.resolution),
     resolvedDate: asString(raw.resolvedDate),
     lastEditedDate: asString(raw.lastEditedDate),
@@ -106,15 +125,145 @@ export function summarizeBug(raw: Raw, webUrl?: string) {
   };
 }
 
+export function summarizeStory(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    title: asString(raw.title),
+    status: asString(raw.status),
+    stage: asString(raw.stage),
+    pri: asNumber(raw.pri),
+    category: asString(raw.category),
+    assignedTo: accountOf(raw.assignedTo),
+    openedBy: accountOf(raw.openedBy),
+    product: idOf(raw.product),
+    module: idOf(raw.module) ?? asString(raw.module),
+    plan: idOf(raw.plan) ?? asString(raw.plan),
+    estimate: asNumber(raw.estimate),
+    openedDate: asString(raw.openedDate),
+    url: entityUrl(webUrl, "story", id),
+  };
+}
+
+export function summarizePlan(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    title: asString(raw.title) ?? asString(raw.name),
+    status: asString(raw.status),
+    product: idOf(raw.product),
+    begin: asString(raw.begin),
+    end: asString(raw.end),
+    desc: asString(raw.desc),
+    url: entityUrl(webUrl, "productplan", id),
+  };
+}
+
+export function summarizeRelease(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    name: asString(raw.name),
+    status: asString(raw.status),
+    product: idOf(raw.product),
+    project: idOf(raw.project),
+    build: idOf(raw.build) ?? asString(raw.build),
+    date: asString(raw.date),
+    desc: asString(raw.desc),
+    url: entityUrl(webUrl, "release", id),
+  };
+}
+
+export function summarizeBuild(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    name: asString(raw.name),
+    product: idOf(raw.product),
+    project: idOf(raw.project),
+    execution: idOf(raw.execution),
+    builder: accountOf(raw.builder),
+    date: asString(raw.date),
+    scmPath: asString(raw.scmPath),
+    filePath: asString(raw.filePath),
+    url: entityUrl(webUrl, "build", id),
+  };
+}
+
+export function summarizeTestcase(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    title: asString(raw.title),
+    status: asString(raw.status),
+    type: asString(raw.type),
+    pri: asNumber(raw.pri),
+    product: idOf(raw.product),
+    module: idOf(raw.module),
+    story: idOf(raw.story),
+    openedBy: accountOf(raw.openedBy),
+    lastRunner: accountOf(raw.lastRunner),
+    lastRunResult: asString(raw.lastRunResult),
+    url: entityUrl(webUrl, "testcase", id),
+  };
+}
+
+export function summarizeTesttask(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    name: asString(raw.name),
+    status: asString(raw.status),
+    product: idOf(raw.product),
+    project: idOf(raw.project),
+    execution: idOf(raw.execution),
+    build: idOf(raw.build),
+    owner: accountOf(raw.owner),
+    begin: asString(raw.begin),
+    end: asString(raw.end),
+    url: entityUrl(webUrl, "testtask", id),
+  };
+}
+
+export function summarizeUser(raw: Raw) {
+  return {
+    id: idOf(raw.id),
+    account: asString(raw.account),
+    realname: asString(raw.realname),
+    role: asString(raw.role) ?? (isRecord(raw.role) ? asString(raw.role.name) : undefined),
+    dept: idOf(raw.dept),
+    email: asString(raw.email),
+    mobile: asString(raw.mobile),
+    type: asString(raw.type),
+  };
+}
+
+export function summarizeTodo(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    name: asString(raw.name),
+    status: asString(raw.status),
+    type: asString(raw.type),
+    pri: asNumber(raw.pri),
+    account: accountOf(raw.account),
+    date: asString(raw.date),
+    begin: asString(raw.begin),
+    end: asString(raw.end),
+    url: entityUrl(webUrl, "todo", id),
+  };
+}
+
 export function detailTask(raw: Raw, actions: unknown, webUrl?: string) {
   return {
     ...summarizeTask(raw, webUrl),
     desc: asString(raw.desc),
-    closedBy: asString(raw.closedBy),
+    closedBy: accountOf(raw.closedBy),
     closedDate: asString(raw.closedDate),
     closedReason: asString(raw.closedReason),
-    canceledBy: asString(raw.canceledBy),
+    canceledBy: accountOf(raw.canceledBy),
     canceledDate: asString(raw.canceledDate),
+    files: summarizeFiles(raw.files),
     actionsCount: Array.isArray(actions) ? actions.length : 0,
     recentActions: summarizeActions(actions),
   };
@@ -128,14 +277,27 @@ export function detailBug(raw: Raw, actions: unknown, webUrl?: string) {
     browser: asString(raw.browser),
     openedBuild: asString(raw.openedBuild),
     resolvedBuild: asString(raw.resolvedBuild),
-    closedBy: asString(raw.closedBy),
+    closedBy: accountOf(raw.closedBy),
     closedDate: asString(raw.closedDate),
     duplicateBug: asString(raw.duplicateBug),
     storyTitle: asString(raw.storyTitle),
     taskName: asString(raw.taskName),
     planName: asString(raw.planName),
+    files: summarizeFiles(raw.files),
     actionsCount: Array.isArray(actions) ? actions.length : 0,
     recentActions: summarizeActions(actions),
+  };
+}
+
+export function detailStory(raw: Raw, actions: unknown, webUrl?: string) {
+  return {
+    ...summarizeStory(raw, webUrl),
+    spec: asString(raw.spec),
+    verify: asString(raw.verify),
+    source: asString(raw.source),
+    files: summarizeFiles(raw.files),
+    actionsCount: Array.isArray(actions) ? actions.length : 0,
+    recentActions: summarizeActions(actions, 20),
   };
 }
 
@@ -144,19 +306,53 @@ export function summarizeActions(value: unknown, limit = 5) {
   return value.slice(-limit).map((item) => {
     const raw = isRecord(item) ? item : {};
     return {
-      actor: asString(raw.actor),
+      id: idOf(raw.id),
+      actor: accountOf(raw.actor),
       action: asString(raw.action),
       date: asString(raw.date),
-      comment: truncate(asString(raw.comment), 500),
+      comment: truncate(asString(raw.comment), 2000),
     };
   });
 }
 
-function entityUrl(
+export function commentsOf(actions: unknown) {
+  if (!Array.isArray(actions)) return [];
+  return actions
+    .map((item) => {
+      const raw = isRecord(item) ? item : {};
+      return {
+        id: idOf(raw.id),
+        actor: accountOf(raw.actor),
+        action: asString(raw.action),
+        date: asString(raw.date),
+        comment: asString(raw.comment),
+      };
+    })
+    .filter((item) => item.comment);
+}
+
+export function summarizeFiles(value: unknown) {
+  const items = Array.isArray(value) ? value : isRecord(value) ? Object.values(value) : [];
+  return items.filter(isRecord).map((raw) => ({
+    id: idOf(raw.id),
+    title: asString(raw.title) ?? asString(raw.name) ?? asString(raw.filename),
+    extension: asString(raw.extension),
+    size: asNumber(raw.size),
+    objectType: asString(raw.objectType),
+    objectID: idOf(raw.objectID),
+  }));
+}
+
+export function entityUrl(
   webUrl: string | undefined,
-  kind: "task" | "bug",
+  kind: EntityKind,
   id: number | string | undefined,
 ): string | undefined {
   if (!webUrl || id === undefined) return undefined;
   return `${webUrl}/${kind}-view-${id}.html`;
+}
+
+function accountOf(value: unknown): string | undefined {
+  if (isRecord(value)) return asString(value.account) ?? asString(value.realname);
+  return asString(value);
 }

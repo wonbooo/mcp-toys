@@ -103,6 +103,71 @@ describe("HttpApi", () => {
     }
   });
 
+  test("uploads multipart without forcing JSON content type", async () => {
+    const captured = { contentType: "", hasFile: false, objectType: "" };
+    const mock = startMock(
+      new Map<string, Route>([
+        [
+          "/files",
+          async (_url, request) => {
+            captured.contentType = request.headers.get("content-type") ?? "";
+            const form = await request.formData();
+            captured.hasFile = form.get("file") instanceof File;
+            captured.objectType = String(form.get("objectType") ?? "");
+            return Response.json({ status: "success", id: 7 });
+          },
+        ],
+      ]),
+    );
+
+    try {
+      const api = new HttpApi(config({ baseUrl: mock.baseUrl, token: "tkn" }));
+      const form = new FormData();
+      form.set("file", new Blob(["hello"]), "hello.txt");
+      form.set("objectType", "bug");
+      form.set("objectID", "9");
+      const body = await api.request<{ id: number }>("POST", "/files", { body: form });
+      expect(body.id).toBe(7);
+      expect(captured.contentType.includes("multipart/form-data")).toBe(true);
+      expect(captured.hasFile).toBe(true);
+      expect(captured.objectType).toBe("bug");
+    } finally {
+      mock.server.stop(true);
+    }
+  });
+
+  test("reads binary file content", async () => {
+    const mock = startMock(
+      new Map<string, Route>([
+        [
+          "/files/3/read",
+          () =>
+            new Response("abc", {
+              headers: {
+                "content-type": "text/plain",
+                "content-disposition": 'attachment; filename="a.txt"',
+              },
+            }),
+        ],
+      ]),
+    );
+
+    try {
+      const api = new HttpApi(config({ baseUrl: mock.baseUrl, token: "tkn" }));
+      const file = await api.request<{ bytes: Uint8Array; filename?: string }>(
+        "GET",
+        "/files/3/read",
+        {
+          responseType: "binary",
+        },
+      );
+      expect(new TextDecoder().decode(file.bytes)).toBe("abc");
+      expect(file.filename).toBe("a.txt");
+    } finally {
+      mock.server.stop(true);
+    }
+  });
+
   test("maps 403 and status=fail to ZentaoError", async () => {
     const mock = startMock(
       new Map<string, Route>([

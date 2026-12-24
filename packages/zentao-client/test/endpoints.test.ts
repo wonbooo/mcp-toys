@@ -9,7 +9,7 @@ import {
   type EndpointSpec,
   READ_ENDPOINT_IDS,
   WRITE_ENDPOINT_IDS,
-} from "../src/endpoints.generated.ts";
+} from "../src/endpoints.ts";
 import { ZentaoError } from "../src/http.ts";
 import { type Route, startMock } from "./mock.ts";
 
@@ -25,11 +25,19 @@ function endpoint(id: EndpointId): EndpointSpec {
 
 describe("endpoint catalog", () => {
   test("covers every operation and has unique ids", () => {
-    expect(ENDPOINTS).toHaveLength(119);
-    expect(ENDPOINT_IDS).toHaveLength(119);
+    expect(ENDPOINTS).toHaveLength(122);
+    expect(ENDPOINT_IDS).toHaveLength(122);
     expect(new Set(ENDPOINT_IDS).size).toBe(ENDPOINT_IDS.length);
-    expect(READ_ENDPOINT_IDS).toHaveLength(43);
-    expect(WRITE_ENDPOINT_IDS).toHaveLength(76);
+    expect(READ_ENDPOINT_IDS).toHaveLength(45);
+    expect(WRITE_ENDPOINT_IDS).toHaveLength(77);
+    expect(ENDPOINT_BY_ID["files.upload"]?.multipart).toBe(true);
+    expect(
+      ENDPOINT_BY_ID["tasks.start"]?.bodyFields.find((field) => field.name === "assignedTo")
+        ?.description,
+    ).toBe("指派给");
+    expect(
+      ENDPOINT_BY_ID["products.releases"]?.queryParams.some((param) => param.name === "pageID"),
+    ).toBe(true);
   });
 
   test("declares every path parameter used by the path", () => {

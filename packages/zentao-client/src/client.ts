@@ -1,5 +1,11 @@
-import { ENDPOINT_BY_ID, type EndpointId, type EndpointSpec } from "./endpoints.generated.ts";
-import { HttpApi, type PagedResult, type QueryValue, ZentaoError } from "./http.ts";
+import { ENDPOINT_BY_ID, type EndpointId, type EndpointSpec } from "./endpoints.ts";
+import {
+  type BinaryResponse,
+  HttpApi,
+  type PagedResult,
+  type QueryValue,
+  ZentaoError,
+} from "./http.ts";
 import type { Raw } from "./util.ts";
 
 export interface CallOptions {
@@ -14,16 +20,32 @@ export interface CallAllOptions extends CallOptions {
   maxItems?: number;
 }
 
+export interface UploadFileInput {
+  bytes: Uint8Array | Blob;
+  filename: string;
+  objectType: string;
+  objectID: number;
+  contentType?: string;
+}
+
 export class ZentaoClient extends HttpApi {
   async call<T = unknown>(id: EndpointId, options: CallOptions = {}): Promise<T> {
-    const endpoint = ENDPOINT_BY_ID[id];
-    if (!endpoint) {
-      throw new ZentaoError(`未知端点：${id}`, { kind: "config" });
-    }
+    const endpoint = endpointOf(id);
     if (endpoint.method === "GET" && options.body !== undefined) {
       throw new ZentaoError(`GET 端点 ${id} 不接受 body`, { kind: "config" });
     }
+    if (endpoint.multipart) {
+      throw new ZentaoError(`端点 ${id} 需要 multipart 上传，请用 uploadFile。`, {
+        kind: "config",
+      });
+    }
     const path = resolvePath(endpoint, options.pathParams);
+    if (endpoint.binary) {
+      return this.request<T>(endpoint.method, path, {
+        query: options.query,
+        responseType: "binary",
+      });
+    }
     return this.request<T>(endpoint.method, path, {
       query: options.query,
       body: options.body,
@@ -34,10 +56,7 @@ export class ZentaoClient extends HttpApi {
     id: EndpointId,
     options: CallAllOptions = {},
   ): Promise<PagedResult<T>> {
-    const endpoint = ENDPOINT_BY_ID[id];
-    if (!endpoint) {
-      throw new ZentaoError(`未知端点：${id}`, { kind: "config" });
-    }
+    const endpoint = endpointOf(id);
     if (endpoint.method !== "GET") {
       throw new ZentaoError(`端点 ${id} 不是 GET 列表接口`, { kind: "config" });
     }
@@ -52,6 +71,68 @@ export class ZentaoClient extends HttpApi {
       maxItems: options.maxItems,
     });
   }
+
+  async callV1<T = unknown>(
+    method: "GET" | "POST" | "PUT" | "DELETE",
+    path: string,
+    options: { query?: Record<string, QueryValue>; body?: unknown } = {},
+  ): Promise<T> {
+    return this.request<T>(method, path, { ...options, apiVersion: "v1" });
+  }
+
+  async uploadFile(input: UploadFileInput): Promise<unknown> {
+    const form = new FormData();
+    const blob =
+      input.bytes instanceof Blob
+        ? input.bytes
+        : new Blob([input.bytes], { type: input.contentType ?? "application/octet-stream" });
+    form.set("file", blob, input.filename);
+    form.set("objectType", input.objectType);
+    form.set("objectID", String(input.objectID));
+    return this.request("POST", "/files", { body: form });
+  }
+
+  async downloadFile(fileID: number | string): Promise<BinaryResponse> {
+    const id = encodeURIComponent(String(fileID));
+    const attempts: Array<{ path: string; apiVersion?: "v1" | "v2" }> = [
+      { path: `/files/${id}/read` },
+      { path: `/files/${id}` },
+      { path: `/files/${id}`, apiVersion: "v1" },
+    ];
+    let lastError: unknown;
+    for (const attempt of attempts) {
+      try {
+        return await this.request<BinaryResponse>("GET", attempt.path, {
+          apiVersion: attempt.apiVersion,
+          responseType: "binary",
+        });
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastError instanceof ZentaoError) throw lastError;
+    throw new ZentaoError(`无法下载附件 ${fileID}`, { kind: "api", detail: lastError });
+  }
+
+  async getFileMeta(fileID: number | string): Promise<unknown> {
+    const id = encodeURIComponent(String(fileID));
+    try {
+      return await this.request("GET", `/files/${id}`);
+    } catch (error) {
+      if (error instanceof ZentaoError && (error.status === 404 || error.kind === "http")) {
+        return this.callV1("GET", `/files/${id}`);
+      }
+      throw error;
+    }
+  }
+}
+
+function endpointOf(id: string): EndpointSpec {
+  const endpoint = ENDPOINT_BY_ID[id];
+  if (!endpoint) {
+    throw new ZentaoError(`未知端点：${id}`, { kind: "config" });
+  }
+  return endpoint;
 }
 
 export function resolvePath(
