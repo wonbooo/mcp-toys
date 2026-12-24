@@ -22,13 +22,19 @@
 
 ### 写操作
 
-`zentao_create_task`、`zentao_update_task`、`zentao_start_task`、`zentao_finish_task`、`zentao_close_task`、`zentao_activate_task`、`zentao_pause_task`、`zentao_restart_task`、`zentao_create_bug`、`zentao_update_bug`、`zentao_resolve_bug`、`zentao_close_bug`、`zentao_activate_bug`、`zentao_confirm_bug`、`zentao_create_story`、`zentao_update_story`、`zentao_change_story`、`zentao_close_story`、`zentao_activate_story`、`zentao_create_program`、`zentao_update_program`、`zentao_create_epic`、`zentao_update_epic`、`zentao_change_epic`、`zentao_close_epic`、`zentao_activate_epic`、`zentao_create_requirement`、`zentao_update_requirement`、`zentao_change_requirement`、`zentao_close_requirement`、`zentao_activate_requirement`、`zentao_create_feedback`、`zentao_update_feedback`、`zentao_assign_feedback`、`zentao_close_feedback`、`zentao_create_ticket`、`zentao_update_ticket`、`zentao_close_ticket`、`zentao_create_system`、`zentao_update_system`、`zentao_create_product`、`zentao_update_product`、`zentao_create_project`、`zentao_update_project`、`zentao_create_execution`、`zentao_update_execution`、`zentao_create_plan`、`zentao_update_plan`、`zentao_link_plan_stories`、`zentao_unlink_plan_stories`、`zentao_link_plan_bugs`、`zentao_unlink_plan_bugs`、`zentao_create_release`、`zentao_update_release`、`zentao_create_testcase`、`zentao_update_testcase`、`zentao_create_testtask`、`zentao_update_testtask`、`zentao_run_testcase`、`zentao_add_task_effort`
+`zentao_create_task`、`zentao_update_task`、`zentao_start_task`、`zentao_finish_task`、`zentao_close_task`、`zentao_activate_task`、`zentao_pause_task`、`zentao_restart_task`、`zentao_create_bug`、`zentao_update_bug`、`zentao_resolve_bug`、`zentao_close_bug`、`zentao_activate_bug`、`zentao_confirm_bug`、`zentao_create_story`、`zentao_update_story`、`zentao_change_story`、`zentao_close_story`、`zentao_activate_story`、`zentao_create_program`、`zentao_update_program`、`zentao_create_epic`、`zentao_update_epic`、`zentao_change_epic`、`zentao_close_epic`、`zentao_activate_epic`、`zentao_create_requirement`、`zentao_update_requirement`、`zentao_change_requirement`、`zentao_close_requirement`、`zentao_activate_requirement`、`zentao_create_feedback`、`zentao_update_feedback`、`zentao_assign_feedback`、`zentao_close_feedback`、`zentao_create_ticket`、`zentao_update_ticket`、`zentao_close_ticket`、`zentao_create_system`、`zentao_update_system`、`zentao_create_product`、`zentao_update_product`、`zentao_create_project`、`zentao_update_project`、`zentao_create_execution`、`zentao_update_execution`、`zentao_create_plan`、`zentao_update_plan`、`zentao_link_plan_stories`、`zentao_unlink_plan_stories`、`zentao_link_plan_bugs`、`zentao_unlink_plan_bugs`、`zentao_create_release`、`zentao_update_release`、`zentao_create_build`、`zentao_update_build`、`zentao_create_testcase`、`zentao_update_testcase`、`zentao_create_testtask`、`zentao_update_testtask`、`zentao_run_testcase`、`zentao_add_task_effort`
+
+### 删除
+
+`zentao_delete_file`、`zentao_delete_product`、`zentao_delete_program`、`zentao_delete_project`、`zentao_delete_execution`、`zentao_delete_epic`、`zentao_delete_requirement`、`zentao_delete_story`、`zentao_delete_task`、`zentao_delete_bug`、`zentao_delete_plan`、`zentao_delete_release`、`zentao_delete_build`、`zentao_delete_testcase`、`zentao_delete_testtask`、`zentao_delete_feedback`、`zentao_delete_ticket`、`zentao_delete_user`、`zentao_delete_todo`
+
+删除与其它写操作一样，需要 `ZENTAO_ENABLE_WRITE=1` 和 `confirm=true`。官方 v2 删除走对应 `*.delete` 端点；待办删除走 v1 `DELETE /todos/{id}`。
 
 ### 通用 API
 
 `zentao_list_endpoints`、`zentao_api_read`、`zentao_api_write`
 
-当前共 120 个工具。
+当前共 140 个工具。
 
 ## Resources 与 prompts
 
@@ -88,10 +94,10 @@ bun run relay
 - 任务列表只能按执行查；Bug 列表只能按产品查。
 - 官方 v2 没有项目/版本/发布/测试单/应用详情 GET。
 - 发评论入口未在真实禅道验证。
-- 没有独立看板列接口，只能列出看板项目。
-- 没有官方全局搜索，`zentao_search` 是受限扫描。
+- 没有独立看板列/卡片接口。`zentao_list_kanban_projects` 只过滤 `model=kanban` 的项目，结果里会写明这一点。
+- 没有官方全局搜索。`zentao_search` 按产品扫描 Bug/需求、按执行扫描任务标题，每类最多 5 页，结果里会写明这一点。
 - 用户列表在部分账号上会 403。
-- 文档写入、Wiki 编辑没有接到稳定接口。
+- 文档/Wiki 只能读。v1 有 `GET /doclibs`、`GET /docs`、`GET /docs/{id}`，没有 `POST /docs`。官方 `api/v1/entries/doc.php` 里的 `PUT /docs/{id}` 和 `DELETE /docs/{id}` 实际调用 `story.edit` / `story.delete`，不能当作文档写入或删除。创建文档需要登录页面表单，当前 Token REST 客户端接不到稳定接口。
 
 ## 开发
 

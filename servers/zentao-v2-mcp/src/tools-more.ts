@@ -932,6 +932,196 @@ export function registerMoreTools(
         body: { name: args.name, build: args.build, begin: args.begin, end: args.end },
       }),
   });
+
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_create_build",
+    title: "创建版本",
+    schema: {
+      executionId: requiredId,
+      productId: requiredId,
+      name: z.string(),
+      system: requiredId,
+      builder: z.string(),
+      date: z.string(),
+      desc: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "builds.create", name: args.name }),
+    execute: (args) =>
+      domain.callEndpoint("builds.create", {
+        body: {
+          executionID: args.executionId,
+          product: args.productId,
+          name: args.name,
+          system: args.system,
+          builder: args.builder,
+          date: args.date,
+          desc: args.desc,
+        },
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_update_build",
+    title: "修改版本",
+    schema: {
+      id: requiredId,
+      executionId: requiredId,
+      productId: requiredId,
+      name: z.string(),
+      system: requiredId,
+      builder: z.string(),
+      date: z.string(),
+      desc: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "builds.update", id: args.id }),
+    execute: (args) =>
+      domain.callEndpoint("builds.update", {
+        pathParams: { buildID: args.id },
+        body: {
+          execution: args.executionId,
+          product: args.productId,
+          name: args.name,
+          system: args.system,
+          builder: args.builder,
+          date: args.date,
+          desc: args.desc,
+        },
+      }),
+  });
+
+  const deletes: Array<{
+    name: string;
+    title: string;
+    endpoint:
+      | "bugs.delete"
+      | "builds.delete"
+      | "epics.delete"
+      | "executions.delete"
+      | "feedbacks.delete"
+      | "products.delete"
+      | "productplans.delete"
+      | "programs.delete"
+      | "projects.delete"
+      | "releases.delete"
+      | "requirements.delete"
+      | "stories.delete"
+      | "tasks.delete"
+      | "testcases.delete"
+      | "testtasks.delete"
+      | "tickets.delete"
+      | "users.delete";
+    pathKey: string;
+  }> = [
+    { name: "zentao_delete_bug", title: "删除 Bug", endpoint: "bugs.delete", pathKey: "bugID" },
+    {
+      name: "zentao_delete_build",
+      title: "删除版本",
+      endpoint: "builds.delete",
+      pathKey: "buildID",
+    },
+    {
+      name: "zentao_delete_epic",
+      title: "删除业务需求",
+      endpoint: "epics.delete",
+      pathKey: "epicID",
+    },
+    {
+      name: "zentao_delete_execution",
+      title: "删除执行",
+      endpoint: "executions.delete",
+      pathKey: "executionID",
+    },
+    {
+      name: "zentao_delete_feedback",
+      title: "删除反馈",
+      endpoint: "feedbacks.delete",
+      pathKey: "feedbackID",
+    },
+    {
+      name: "zentao_delete_product",
+      title: "删除产品",
+      endpoint: "products.delete",
+      pathKey: "productID",
+    },
+    {
+      name: "zentao_delete_plan",
+      title: "删除计划",
+      endpoint: "productplans.delete",
+      pathKey: "productplanID",
+    },
+    {
+      name: "zentao_delete_program",
+      title: "删除项目集",
+      endpoint: "programs.delete",
+      pathKey: "programID",
+    },
+    {
+      name: "zentao_delete_project",
+      title: "删除项目",
+      endpoint: "projects.delete",
+      pathKey: "projectID",
+    },
+    {
+      name: "zentao_delete_release",
+      title: "删除发布",
+      endpoint: "releases.delete",
+      pathKey: "releasID",
+    },
+    {
+      name: "zentao_delete_requirement",
+      title: "删除用户需求",
+      endpoint: "requirements.delete",
+      pathKey: "requirementID",
+    },
+    {
+      name: "zentao_delete_story",
+      title: "删除需求",
+      endpoint: "stories.delete",
+      pathKey: "storyID",
+    },
+    { name: "zentao_delete_task", title: "删除任务", endpoint: "tasks.delete", pathKey: "taskID" },
+    {
+      name: "zentao_delete_testcase",
+      title: "删除用例",
+      endpoint: "testcases.delete",
+      pathKey: "testcasID",
+    },
+    {
+      name: "zentao_delete_testtask",
+      title: "删除测试单",
+      endpoint: "testtasks.delete",
+      pathKey: "testtaskID",
+    },
+    {
+      name: "zentao_delete_ticket",
+      title: "删除工单",
+      endpoint: "tickets.delete",
+      pathKey: "ticketID",
+    },
+    { name: "zentao_delete_user", title: "删除用户", endpoint: "users.delete", pathKey: "userID" },
+  ];
+
+  for (const item of deletes) {
+    registerNamedWrite(server, domain, options, {
+      name: item.name,
+      title: item.title,
+      schema: { id: requiredId, confirm: confirmSchema },
+      preview: (args) => ({ action: item.endpoint, id: args.id }),
+      execute: (args) =>
+        domain.callEndpoint(item.endpoint, {
+          pathParams: { [item.pathKey]: args.id },
+        }),
+    });
+  }
+
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_delete_todo",
+    title: "删除待办",
+    schema: { id: requiredId, confirm: confirmSchema },
+    preview: (args) => ({ action: "todos.delete", id: args.id }),
+    execute: (args) => domain.callV1("DELETE", `/todos/${args.id}`),
+  });
 }
 
 function registerNamedWrite<T extends z.ZodRawShape>(

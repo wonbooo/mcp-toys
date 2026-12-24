@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { isRecord, ZentaoClient } from "zentao-client";
@@ -8,6 +11,8 @@ import { createServer } from "../src/server.ts";
 import { type Route, startMock } from "./mock.ts";
 
 let writeCalls = 0;
+let buildWrites = 0;
+let deleteCalls = 0;
 
 const routes = new Map<string, Route>([
   [
@@ -92,21 +97,6 @@ const routes = new Map<string, Route>([
       }),
   ],
   [
-    "/tasks/5",
-    () =>
-      Response.json({
-        status: "success",
-        task: {
-          id: "5",
-          name: "修复登录",
-          status: "doing",
-          assignedTo: "me",
-          desc: "复现步骤：打开登录页",
-        },
-        actions: [{ actor: "me", action: "opened", date: "2026-11-01 10:00:00", comment: "创建" }],
-      }),
-  ],
-  [
     "/bugs/9",
     () =>
       Response.json({
@@ -183,6 +173,84 @@ const routes = new Map<string, Route>([
   ],
   ["/actions", () => Response.json({ status: "fail", message: "no comment api" }, { status: 404 })],
   ["/comments", () => Response.json({ status: "fail", message: "missing" }, { status: 404 })],
+  [
+    "/docs",
+    () =>
+      Response.json({
+        docs: [{ id: 4, title: "登录说明", lib: 2, type: "text", status: "normal", addedBy: "me" }],
+      }),
+  ],
+  [
+    "/docs/4",
+    () =>
+      Response.json({
+        id: 4,
+        title: "登录说明",
+        lib: 2,
+        type: "text",
+        status: "normal",
+        addedBy: "me",
+        content: "先打开登录页",
+      }),
+  ],
+  [
+    "/doclibs",
+    () =>
+      Response.json({
+        libs: [{ id: 2, name: "产品文档" }],
+      }),
+  ],
+  [
+    "/builds",
+    (_url, request) => {
+      if (request.method === "POST") {
+        buildWrites += 1;
+        return Response.json({ status: "success", id: "8" });
+      }
+      return Response.json({ status: "success", builds: [] });
+    },
+  ],
+  [
+    "/builds/8",
+    (_url, request) => {
+      if (request.method === "PUT" || request.method === "DELETE") {
+        buildWrites += 1;
+        return Response.json({ status: "success", id: "8" });
+      }
+      return Response.json({ status: "success", build: { id: "8", name: "v1.0" } });
+    },
+  ],
+  [
+    "/tasks/5",
+    (_url, request) => {
+      if (request.method === "DELETE") {
+        deleteCalls += 1;
+        return Response.json({ status: "success" });
+      }
+      return Response.json({
+        status: "success",
+        task: {
+          id: "5",
+          name: "修复登录",
+          status: "doing",
+          assignedTo: "me",
+          desc: "复现步骤：打开登录页",
+        },
+        actions: [{ actor: "me", action: "opened", date: "2026-11-01 10:00:00", comment: "创建" }],
+      });
+    },
+  ],
+  [
+    "/todos/12",
+    (_url, request) => {
+      if (request.method === "DELETE") {
+        deleteCalls += 1;
+        return Response.json({ status: "success" });
+      }
+      return Response.json({ id: 12, name: "写周报", status: "wait" });
+    },
+  ],
+  ["/tasks/5/estimate", () => Response.json({ effort: [{ id: 1, consumed: 2, work: "修登录" }] })],
 ]);
 
 test("registers read-only tools and returns normalized data", async () => {
@@ -206,6 +274,7 @@ test("registers read-only tools and returns normalized data", async () => {
 
     const tools = await client.listTools();
     const names = tools.tools.map((tool) => tool.name);
+    expect(names).toHaveLength(140);
     for (const name of [
       "zentao_api_read",
       "zentao_api_write",
@@ -247,8 +316,14 @@ test("registers read-only tools and returns normalized data", async () => {
       "zentao_delete_file",
       "zentao_download_file",
       "zentao_list_docs",
+      "zentao_get_doc",
       "zentao_search",
       "zentao_effort_stats",
+      "zentao_create_build",
+      "zentao_update_build",
+      "zentao_delete_task",
+      "zentao_delete_bug",
+      "zentao_delete_todo",
     ]) {
       expect(names).toContain(name);
     }
@@ -352,6 +427,28 @@ test("registers read-only tools and returns normalized data", async () => {
     expect(blockedWrite.isError).toBe(true);
     expect(textOf(blockedWrite)).toContain("ZENTAO_ENABLE_WRITE");
 
+    const blockedBuild = await client.callTool({
+      name: "zentao_create_build",
+      arguments: {
+        executionId: 1,
+        productId: 10,
+        name: "v1.0",
+        system: 1,
+        builder: "me",
+        date: "2026-12-24",
+        confirm: true,
+      },
+    });
+    expect(blockedBuild.isError).toBe(true);
+    expect(textOf(blockedBuild)).toContain("ZENTAO_ENABLE_WRITE");
+
+    const blockedDelete = await client.callTool({
+      name: "zentao_delete_task",
+      arguments: { id: 5, confirm: true },
+    });
+    expect(blockedDelete.isError).toBe(true);
+    expect(textOf(blockedDelete)).toContain("ZENTAO_ENABLE_WRITE");
+
     const stories = JSON.parse(
       textOf(
         await client.callTool({
@@ -390,6 +487,54 @@ test("registers read-only tools and returns normalized data", async () => {
     ) as { items: Array<{ name?: string }> };
     expect(programs.items[0]?.name).toBe("项目集A");
 
+    const docs = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_list_docs", arguments: { libId: 2 } })),
+    ) as { items: Array<{ title?: string }>; source?: string };
+    expect(docs.source).toBe("v1");
+    expect(docs.items[0]?.title).toBe("登录说明");
+
+    const doc = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_get_doc", arguments: { id: 4 } })),
+    ) as { title?: string; content?: string; source?: string };
+    expect(doc.title).toBe("登录说明");
+    expect(doc.content).toBe("先打开登录页");
+    expect(doc.source).toBe("v1");
+
+    const search = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_search", arguments: { keyword: "登录" } })),
+    ) as { items: Array<{ title?: string; kind?: string }>; note?: string };
+    expect(search.items.some((item) => item.title === "修复登录" && item.kind === "task")).toBe(
+      true,
+    );
+    expect(search.items.some((item) => item.title === "登录报错" && item.kind === "bug")).toBe(
+      true,
+    );
+    expect(search.note).toContain("没有全局搜索接口");
+
+    const effort = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_effort_stats", arguments: { taskId: 5 } })),
+    ) as { source?: string; effort?: unknown };
+    expect(effort.source).toBe("v1");
+    expect(Array.isArray(effort.effort)).toBe(true);
+
+    const dir = await mkdtemp(join(tmpdir(), "zentao-mcp-"));
+    const savePath = join(dir, "a.txt");
+    try {
+      const downloaded = JSON.parse(
+        textOf(
+          await client.callTool({
+            name: "zentao_download_file",
+            arguments: { id: 3, savePath },
+          }),
+        ),
+      ) as { savePath?: string; size?: number };
+      expect(downloaded.savePath).toBe(savePath);
+      expect(downloaded.size).toBe(10);
+      expect(await readFile(savePath, "utf8")).toBe("file-bytes");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+
     const resources = await client.listResources();
     expect(resources.resources.some((item) => item.uri === "zentao://whoami")).toBe(true);
     expect(resources.resources.length).toBeGreaterThan(0);
@@ -416,6 +561,8 @@ test("registers read-only tools and returns normalized data", async () => {
 
 test("gates writes behind ZENTAO_ENABLE_WRITE and confirm", async () => {
   writeCalls = 0;
+  buildWrites = 0;
+  deleteCalls = 0;
   const mock = startMock(routes);
   const config: ZentaoConfig = {
     baseUrl: mock.baseUrl,
@@ -473,6 +620,91 @@ test("gates writes behind ZENTAO_ENABLE_WRITE and confirm", async () => {
     });
     expect(commentFail.isError).toBe(true);
     expect(textOf(commentFail)).toContain("发评论失败");
+
+    const buildDryRun = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_create_build",
+          arguments: {
+            executionId: 1,
+            productId: 10,
+            name: "v1.0",
+            system: 1,
+            builder: "me",
+            date: "2026-12-24",
+          },
+        }),
+      ),
+    ) as { dryRun: boolean };
+    expect(buildDryRun.dryRun).toBe(true);
+    expect(buildWrites).toBe(0);
+
+    const createdBuild = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_create_build",
+          arguments: {
+            executionId: 1,
+            productId: 10,
+            name: "v1.0",
+            system: 1,
+            builder: "me",
+            date: "2026-12-24",
+            confirm: true,
+          },
+        }),
+      ),
+    ) as { id?: string };
+    expect(createdBuild.id).toBe("8");
+    expect(buildWrites).toBe(1);
+
+    const updatedBuild = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_update_build",
+          arguments: {
+            id: 8,
+            executionId: 1,
+            productId: 10,
+            name: "v1.1",
+            system: 1,
+            builder: "me",
+            date: "2026-12-24",
+            confirm: true,
+          },
+        }),
+      ),
+    ) as { id?: string };
+    expect(updatedBuild.id).toBe("8");
+    expect(buildWrites).toBe(2);
+
+    const deleteDryRun = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_delete_task", arguments: { id: 5 } })),
+    ) as { dryRun: boolean };
+    expect(deleteDryRun.dryRun).toBe(true);
+    expect(deleteCalls).toBe(0);
+
+    const deletedTask = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_delete_task",
+          arguments: { id: 5, confirm: true },
+        }),
+      ),
+    ) as { status?: string };
+    expect(deletedTask.status).toBe("success");
+    expect(deleteCalls).toBe(1);
+
+    const deletedTodo = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_delete_todo",
+          arguments: { id: 12, confirm: true },
+        }),
+      ),
+    ) as { status?: string };
+    expect(deletedTodo.status).toBe("success");
+    expect(deleteCalls).toBe(2);
   } finally {
     await client.close();
     await server.close();
