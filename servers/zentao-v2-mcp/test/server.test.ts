@@ -326,6 +326,60 @@ const routes = new Map<string, Route>([
       }),
   ],
   [
+    "/projects/7/bugs",
+    () =>
+      Response.json({
+        status: "success",
+        bugs: [
+          {
+            id: "9",
+            title: "登录报错",
+            status: "active",
+            pri: "1",
+            assignedTo: "me",
+            product: "10",
+            project: "7",
+          },
+        ],
+        pager: { recTotal: 1, recPerPage: 20, pageTotal: 1, pageID: 1 },
+      }),
+  ],
+  [
+    "/executions/1/bugs",
+    () =>
+      Response.json({
+        status: "success",
+        bugs: [
+          {
+            id: "9",
+            title: "登录报错",
+            status: "active",
+            pri: "1",
+            assignedTo: "me",
+            product: "10",
+            project: "7",
+            execution: "1",
+          },
+        ],
+        pager: { recTotal: 1, recPerPage: 20, pageTotal: 1, pageID: 1 },
+      }),
+  ],
+  [
+    "/projects/7/releases",
+    (_url, request) => {
+      if (request.method === "POST") {
+        writeCalls += 1;
+        return Response.json({ id: 71, name: "1.0", date: "2026-12-24", project: 7 });
+      }
+      return Response.json({
+        page: 1,
+        total: 1,
+        limit: 20,
+        releases: [{ id: 71, name: "1.0", status: "normal", project: 7, product: 10 }],
+      });
+    },
+  ],
+  [
     "/todos",
     (_url, request) => {
       if (request.method === "POST") {
@@ -425,7 +479,7 @@ test("registers read-only tools and returns normalized data", async () => {
 
     const tools = await client.listTools();
     const names = tools.tools.map((tool) => tool.name);
-    expect(names).toHaveLength(196);
+    expect(names).toHaveLength(200);
     for (const name of [
       "zentao_api_read",
       "zentao_api_write",
@@ -494,6 +548,10 @@ test("registers read-only tools and returns normalized data", async () => {
       "zentao_assign_bug",
       "zentao_activate_feedback",
       "zentao_activate_ticket",
+      "zentao_list_project_bugs",
+      "zentao_list_execution_bugs",
+      "zentao_list_project_releases",
+      "zentao_create_project_release",
     ]) {
       expect(names).toContain(name);
     }
@@ -721,6 +779,37 @@ test("registers read-only tools and returns normalized data", async () => {
       ),
     ) as { items: Array<{ name?: string }> };
     expect(meetings.items[0]?.name).toBe("迭代评审");
+
+    const projectBugs = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_list_project_bugs",
+          arguments: { projectId: 7, limit: 5 },
+        }),
+      ),
+    ) as { items: Array<{ title?: string }> };
+    expect(projectBugs.items[0]?.title).toBe("登录报错");
+
+    const executionBugs = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_list_execution_bugs",
+          arguments: { executionId: 1, limit: 5 },
+        }),
+      ),
+    ) as { items: Array<{ title?: string }> };
+    expect(executionBugs.items[0]?.title).toBe("登录报错");
+
+    const projectReleases = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_list_project_releases",
+          arguments: { projectId: 7, limit: 5 },
+        }),
+      ),
+    ) as { items: Array<{ name?: string }>; source?: string };
+    expect(projectReleases.source).toBe("v1");
+    expect(projectReleases.items[0]?.name).toBe("1.0");
 
     const todo = JSON.parse(
       textOf(await client.callTool({ name: "zentao_get_todo", arguments: { id: 12 } })),
@@ -1042,6 +1131,32 @@ test("gates writes behind ZENTAO_ENABLE_WRITE and confirm", async () => {
       ),
     ) as { id?: string };
     expect(createdUser.id).toBe("5");
+
+    const releaseDryRun = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_create_project_release",
+          arguments: { projectId: 7, name: "1.0", date: "2026-12-24" },
+        }),
+      ),
+    ) as { dryRun: boolean };
+    expect(releaseDryRun.dryRun).toBe(true);
+
+    const createdRelease = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_create_project_release",
+          arguments: {
+            projectId: 7,
+            name: "1.0",
+            date: "2026-12-24",
+            productId: 10,
+            confirm: true,
+          },
+        }),
+      ),
+    ) as { id?: number };
+    expect(createdRelease.id).toBe(71);
   } finally {
     await client.close();
     await server.close();

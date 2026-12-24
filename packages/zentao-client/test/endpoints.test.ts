@@ -25,11 +25,11 @@ function endpoint(id: EndpointId): EndpointSpec {
 
 describe("endpoint catalog", () => {
   test("covers every operation and has unique ids", () => {
-    expect(ENDPOINTS).toHaveLength(181);
-    expect(ENDPOINT_IDS).toHaveLength(181);
+    expect(ENDPOINTS).toHaveLength(185);
+    expect(ENDPOINT_IDS).toHaveLength(185);
     expect(new Set(ENDPOINT_IDS).size).toBe(ENDPOINT_IDS.length);
-    expect(READ_ENDPOINT_IDS).toHaveLength(79);
-    expect(WRITE_ENDPOINT_IDS).toHaveLength(102);
+    expect(READ_ENDPOINT_IDS).toHaveLength(82);
+    expect(WRITE_ENDPOINT_IDS).toHaveLength(103);
     expect(ENDPOINT_BY_ID["files.upload"]?.multipart).toBe(true);
     expect(
       ENDPOINT_BY_ID["tasks.start"]?.bodyFields.find((field) => field.name === "assignedTo")
@@ -72,6 +72,10 @@ describe("endpoint catalog", () => {
     expect(ENDPOINT_BY_ID["v1.todos.get"]?.apiVersion).toBe("v1");
     expect(ENDPOINT_BY_ID["v1.programs.stakeholders"]?.method).toBe("GET");
     expect(ENDPOINT_BY_ID["v1.programs.stakeholders.create"]).toBeUndefined();
+    expect(ENDPOINT_BY_ID["v1.projects.bugs"]?.path).toBe("/projects/{projectID}/bugs");
+    expect(ENDPOINT_BY_ID["v1.executions.bugs"]?.path).toBe("/executions/{executionID}/bugs");
+    expect(ENDPOINT_BY_ID["v1.projects.releases"]?.collectionKey).toBe("releases");
+    expect(ENDPOINT_BY_ID["v1.projects.releases.create"]?.method).toBe("POST");
   });
 });
 
@@ -155,6 +159,10 @@ describe("ZentaoClient", () => {
           return Response.json({ id: 31, title: "接口超时" });
         },
       ],
+      [
+        "/projects/7/releases",
+        () => Response.json({ page: 1, total: 1, limit: 20, releases: [{ id: 71, name: "1.0" }] }),
+      ],
     ]);
     const mock = startMock(routes);
 
@@ -166,6 +174,12 @@ describe("ZentaoClient", () => {
       expect(body.title).toBe("接口超时");
       expect(captured.method).toBe("GET");
       expect(captured.path).toBe("/issues/31");
+
+      const releases = await client.call<{ releases: Array<{ id: number }> }>(
+        "v1.projects.releases",
+        { pathParams: { projectID: 7 } },
+      );
+      expect(releases.releases[0]?.id).toBe(71);
     } finally {
       mock.server.stop(true);
     }

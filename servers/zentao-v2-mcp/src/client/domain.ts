@@ -266,6 +266,61 @@ export class ZentaoDomain {
     );
   }
 
+  async listProjectBugs(options: {
+    projectId: number;
+    browseType?: string;
+    limit?: number;
+    page?: number;
+  }) {
+    return this.listBugsByScope("projects", options.projectId, options);
+  }
+
+  async listExecutionBugs(options: {
+    executionId: number;
+    browseType?: string;
+    limit?: number;
+    page?: number;
+  }) {
+    return this.listBugsByScope("executions", options.executionId, options);
+  }
+
+  async listProjectReleases(options: {
+    projectId: number;
+    executionId?: number;
+    status?: string;
+    limit?: number;
+    page?: number;
+  }) {
+    return this.listV1Paged(
+      `/projects/${options.projectId}/releases`,
+      "releases",
+      (item) => summarizeRelease(item, this.webUrl),
+      {
+        execution: options.executionId,
+        status: options.status ?? "all",
+        limit: options.limit,
+        page: options.page,
+      },
+    );
+  }
+
+  async createProjectRelease(options: {
+    projectId: number;
+    name: string;
+    date: string;
+    build?: string;
+    productId?: number;
+    desc?: string;
+  }) {
+    return this.callV1("POST", `/projects/${options.projectId}/releases`, {
+      name: options.name,
+      date: options.date,
+      build: options.build,
+      product: options.productId,
+      desc: options.desc,
+    });
+  }
+
   async getRelease(id: number, productId?: number) {
     const fromV1 = await this.tryV1Entity(`/releases/${id}`);
     if (fromV1) {
@@ -1473,6 +1528,28 @@ export class ZentaoDomain {
       scannedProducts: products.length,
       scanLimit: { maxPages: SCAN_MAX_PAGES, maxItemsPerProduct: SCAN_MAX_ITEMS },
     };
+  }
+
+  private async listBugsByScope(
+    scope: "projects" | "executions",
+    id: number,
+    options: { browseType?: string; limit?: number; page?: number },
+  ) {
+    const path = `/${scope}/${id}/bugs`;
+    const summarize = (item: Raw) => summarizeBug(item, this.webUrl);
+    try {
+      return await this.listPaged(path, "bugs", summarize, {
+        browseType: options.browseType ?? "all",
+        limit: options.limit,
+        page: options.page,
+      });
+    } catch {
+      return this.listV1Paged(path, "bugs", summarize, {
+        status: options.browseType ?? "all",
+        limit: options.limit,
+        page: options.page,
+      });
+    }
   }
 
   private async listV1Paged<T>(

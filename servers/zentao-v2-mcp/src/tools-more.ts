@@ -1370,6 +1370,72 @@ export function registerMoreTools(
   });
 
   server.registerTool(
+    "zentao_list_project_bugs",
+    {
+      title: "禅道项目 Bug 列表",
+      description: "列出某个项目下的 Bug。优先走 v2 /projects/{id}/bugs，失败时改走 v1。",
+      inputSchema: {
+        projectId: requiredId,
+        browseType: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listProjectBugs(args)),
+  );
+  server.registerTool(
+    "zentao_list_execution_bugs",
+    {
+      title: "禅道执行 Bug 列表",
+      description: "列出某个执行下的 Bug。优先走 v2 /executions/{id}/bugs，失败时改走 v1。",
+      inputSchema: {
+        executionId: requiredId,
+        browseType: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listExecutionBugs(args)),
+  );
+  server.registerTool(
+    "zentao_list_project_releases",
+    {
+      title: "禅道项目发布列表",
+      description: "通过 v1 /projects/{id}/releases 列出项目下的发布。",
+      inputSchema: {
+        projectId: requiredId,
+        executionId: optionalId,
+        status: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listProjectReleases(args)),
+  );
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_create_project_release",
+    title: "按项目创建发布",
+    schema: {
+      projectId: requiredId,
+      name: z.string(),
+      date: z.string(),
+      build: z.string().optional(),
+      productId: optionalId,
+      desc: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({
+      action: "v1.projects.releases.create",
+      projectId: args.projectId,
+      name: args.name,
+    }),
+    execute: (args) => domain.createProjectRelease(args),
+  });
+
+  server.registerTool(
     "zentao_list_meetings",
     {
       title: "禅道会议列表",
