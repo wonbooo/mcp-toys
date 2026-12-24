@@ -1385,6 +1385,524 @@ export function registerMoreTools(
     },
     async (args) => runTool(() => domain.listMeetings(args)),
   );
+
+  server.registerTool(
+    "zentao_get_todo",
+    {
+      title: "禅道待办详情",
+      description: "通过 v1 /todos/{id} 读取待办。",
+      inputSchema: { id: requiredId },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.getTodo(args.id)),
+  );
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_create_todo",
+    title: "创建待办",
+    schema: {
+      name: z.string(),
+      desc: z.string().optional(),
+      date: z.string().optional(),
+      begin: z.string().optional(),
+      end: z.string().optional(),
+      type: z.string().optional(),
+      pri: z.number().int().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.todos.create", name: args.name }),
+    execute: (args) =>
+      domain.callV1("POST", "/todos", {
+        name: args.name,
+        desc: args.desc,
+        date: args.date,
+        begin: args.begin,
+        end: args.end,
+        type: args.type,
+        pri: args.pri,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_update_todo",
+    title: "修改待办",
+    schema: {
+      id: requiredId,
+      name: z.string().optional(),
+      desc: z.string().optional(),
+      date: z.string().optional(),
+      begin: z.string().optional(),
+      end: z.string().optional(),
+      type: z.string().optional(),
+      status: z.string().optional(),
+      pri: z.number().int().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.todos.update", id: args.id }),
+    execute: (args) =>
+      domain.callV1("PUT", `/todos/${args.id}`, {
+        name: args.name,
+        desc: args.desc,
+        date: args.date,
+        begin: args.begin,
+        end: args.end,
+        type: args.type,
+        status: args.status,
+        pri: args.pri,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_finish_todo",
+    title: "完成待办",
+    schema: { id: requiredId, confirm: confirmSchema },
+    preview: (args) => ({ action: "v1.todos.finish", id: args.id }),
+    execute: (args) => domain.callV1("GET", `/todos/${args.id}/finish`),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_activate_todo",
+    title: "激活待办",
+    schema: { id: requiredId, confirm: confirmSchema },
+    preview: (args) => ({ action: "v1.todos.activate", id: args.id }),
+    execute: (args) => domain.callV1("GET", `/todos/${args.id}/activate`),
+  });
+
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_create_user",
+    title: "创建用户",
+    schema: {
+      account: z.string(),
+      realname: z.string(),
+      password: z.string(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "users.create", account: args.account }),
+    execute: (args) =>
+      domain.callEndpoint("users.create", {
+        body: { account: args.account, realname: args.realname, password: args.password },
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_update_user",
+    title: "修改用户",
+    schema: {
+      id: requiredId,
+      realname: z.string().optional(),
+      dept: optionalId,
+      email: z.string().optional(),
+      mobile: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "users.update", id: args.id }),
+    execute: (args) =>
+      domain.callEndpoint("users.update", {
+        pathParams: { userID: args.id },
+        body: {
+          realname: args.realname,
+          dept: args.dept,
+          email: args.email,
+          mobile: args.mobile,
+        },
+      }),
+  });
+
+  server.registerTool(
+    "zentao_list_repos",
+    {
+      title: "禅道代码库列表",
+      description: "通过 v1 /repos 列出代码库。",
+      inputSchema: { limit: limitSchema, page: pageSchema },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listRepos(args)),
+  );
+  server.registerTool(
+    "zentao_list_repo_rules",
+    {
+      title: "禅道代码库规则",
+      description: "通过 v1 /repos/rules 列出代码库规则。",
+      annotations: read,
+    },
+    async () => runTool(() => domain.listRepoRules()),
+  );
+  server.registerTool(
+    "zentao_list_jobs",
+    {
+      title: "禅道构建任务列表",
+      description: "通过 v1 /jobs 列出构建任务。",
+      inputSchema: { pipeline: z.string().optional(), limit: limitSchema, page: pageSchema },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listJobs(args)),
+  );
+  server.registerTool(
+    "zentao_list_stakeholders",
+    {
+      title: "禅道项目集干系人",
+      description:
+        "通过 v1 /programs/{id}/stakeholders 列出干系人。官方 POST 该路径实际调用 project.create，因此不提供创建工具。",
+      inputSchema: { programId: requiredId, limit: limitSchema, page: pageSchema },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listStakeholders(args)),
+  );
+
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_activate_feedback",
+    title: "激活反馈",
+    schema: {
+      id: requiredId,
+      assignedTo: z.string().optional(),
+      comment: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "feedbacks.activate", id: args.id }),
+    execute: (args) =>
+      domain.callEndpoint("feedbacks.activate", {
+        pathParams: { feedbackID: args.id },
+        body: { assignedTo: args.assignedTo, comment: args.comment },
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_activate_ticket",
+    title: "激活工单",
+    schema: {
+      id: requiredId,
+      assignedTo: z.string().optional(),
+      comment: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "tickets.activate", id: args.id }),
+    execute: (args) =>
+      domain.callEndpoint("tickets.activate", {
+        pathParams: { ticketID: args.id },
+        body: { assignedTo: args.assignedTo, comment: args.comment },
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_assign_bug",
+    title: "指派 Bug",
+    schema: {
+      id: requiredId,
+      assignedTo: z.string(),
+      comment: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.bugs.assign", id: args.id }),
+    execute: (args) =>
+      domain.callV1("POST", `/bugs/${args.id}/assign`, {
+        assignedTo: args.assignedTo,
+        comment: args.comment,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_assign_story",
+    title: "指派需求",
+    schema: {
+      id: requiredId,
+      assignedTo: z.string(),
+      comment: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.stories.assign", id: args.id }),
+    execute: (args) =>
+      domain.callV1("POST", `/stories/${args.id}/assign`, {
+        assignedTo: args.assignedTo,
+        comment: args.comment,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_assign_task",
+    title: "指派任务",
+    schema: {
+      id: requiredId,
+      assignedTo: z.string(),
+      comment: z.string().optional(),
+      left: z.number().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.tasks.assign", id: args.id }),
+    execute: (args) =>
+      domain.callV1("POST", `/tasks/${args.id}/assignto`, {
+        assignedTo: args.assignedTo,
+        comment: args.comment,
+        left: args.left,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_review_story",
+    title: "评审需求",
+    schema: {
+      id: requiredId,
+      result: z.string(),
+      comment: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.stories.review", id: args.id }),
+    execute: (args) =>
+      domain.callV1("POST", `/stories/${args.id}/review`, {
+        result: args.result,
+        comment: args.comment,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_submit_story_review",
+    title: "提交需求评审",
+    schema: {
+      id: requiredId,
+      reviewer: z.string().optional(),
+      storyType: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.stories.submitreview", id: args.id }),
+    execute: (args) =>
+      domain.callV1(
+        "POST",
+        `/stories/${args.id}/submitreview`,
+        { reviewer: args.reviewer },
+        { storyType: args.storyType },
+      ),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_recall_story",
+    title: "撤销需求变更",
+    schema: { id: requiredId, type: z.string().optional(), confirm: confirmSchema },
+    preview: (args) => ({ action: "v1.stories.recall", id: args.id }),
+    execute: (args) =>
+      domain.callV1("DELETE", `/stories/${args.id}/recall`, undefined, { type: args.type }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_create_mr",
+    title: "创建合并请求",
+    schema: {
+      repoId: requiredId,
+      sourceBranch: z.string(),
+      targetBranch: z.string(),
+      jobId: optionalId,
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.mr.create", repoId: args.repoId }),
+    execute: (args) =>
+      domain.callV1("POST", "/mr", {
+        repoID: args.repoId,
+        jobID: args.jobId,
+        sourceBranch: args.sourceBranch,
+        targetBranch: args.targetBranch,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_batch_create_tasks",
+    title: "批量创建任务",
+    schema: {
+      executionId: requiredId,
+      tasks: z.array(z.object({ name: z.string(), type: z.string() }).passthrough()),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.tasks.batchCreate", executionId: args.executionId }),
+    execute: (args) =>
+      domain.callV1("POST", `/executions/${args.executionId}/tasks/batchCreate`, {
+        tasks: args.tasks,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_link_execution_stories",
+    title: "执行关联需求",
+    schema: {
+      executionId: requiredId,
+      stories: z.array(z.number().int().positive()),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.executions.linkstories", executionId: args.executionId }),
+    execute: (args) =>
+      domain.callV1("POST", `/executions/${args.executionId}/linkstories`, {
+        stories: args.stories,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_unlink_execution_stories",
+    title: "执行取消关联需求",
+    schema: {
+      executionId: requiredId,
+      stories: z.array(z.number().int().positive()),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.executions.unlinkstories", executionId: args.executionId }),
+    execute: (args) =>
+      domain.callV1("POST", `/executions/${args.executionId}/unlinkstories`, {
+        stories: args.stories,
+      }),
+  });
+
+  server.registerTool(
+    "zentao_list_testcase_results",
+    {
+      title: "禅道用例执行结果",
+      description: "通过 v1 /testcases/{id}/results 读取用例执行结果。",
+      inputSchema: { caseId: requiredId, version: optionalId, runId: optionalId },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listTestcaseResults(args)),
+  );
+  server.registerTool(
+    "zentao_list_product_issues",
+    {
+      title: "禅道产品事项汇总",
+      description: "通过 v1 /products/{id}/issues 列出产品下任务、需求和 Bug。这不是项目问题单。",
+      inputSchema: {
+        productId: requiredId,
+        status: z.string().optional(),
+        search: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listProductIssues(args)),
+  );
+  server.registerTool(
+    "zentao_get_bug_options",
+    {
+      title: "禅道 Bug 选项",
+      description: "通过 v1 /options/bug 读取 Bug 类型、优先级、严重程度等选项。",
+      inputSchema: { productId: optionalId, executionId: optionalId },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.getBugOptions(args)),
+  );
+  server.registerTool(
+    "zentao_list_configurations",
+    {
+      title: "禅道系统配置列表",
+      description: "通过 v1 /configurations 列出系统配置。",
+      annotations: read,
+    },
+    async () => runTool(() => domain.listConfigurations()),
+  );
+  server.registerTool(
+    "zentao_get_configuration",
+    {
+      title: "禅道系统配置详情",
+      description: "通过 v1 /configurations/{name} 读取单项配置。",
+      inputSchema: { name: z.string().min(1) },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.getConfiguration(args.name)),
+  );
+  server.registerTool(
+    "zentao_get_required_fields",
+    {
+      title: "禅道必填字段",
+      description: "通过 v1 /requiredFields 读取各模块必填字段。",
+      annotations: read,
+    },
+    async () => runTool(() => domain.getRequiredFields()),
+  );
+  server.registerTool(
+    "zentao_list_langs",
+    {
+      title: "禅道语言包",
+      description: "通过 v1 /langs 读取模块语言包。",
+      inputSchema: { modules: z.string().min(1), lang: z.string().optional() },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listLangs(args)),
+  );
+  server.registerTool(
+    "zentao_list_story_grades",
+    {
+      title: "禅道需求层级",
+      description: "通过 v1 /storygrades 列出需求层级。",
+      inputSchema: { type: z.string().optional(), status: z.string().optional() },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listStoryGrades(args)),
+  );
+  server.registerTool(
+    "zentao_ping",
+    {
+      title: "禅道 Token 探测",
+      description: "通过 v1 /ping 检查当前 Token 会话。",
+      annotations: read,
+    },
+    async () => runTool(() => domain.ping()),
+  );
+  server.registerTool(
+    "zentao_list_tabs",
+    {
+      title: "禅道模块页签",
+      description: "通过 v1 /tabs/{module} 读取页签。官方目前处理 work 和 product。",
+      inputSchema: { module: z.string().min(1) },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listTabs(args.module)),
+  );
+  server.registerTool(
+    "zentao_story_reviewer_required",
+    {
+      title: "禅道需求是否强制评审",
+      description: "通过 v1 /storyreviewerrequired/{type} 查询。",
+      inputSchema: { type: z.enum(["story", "requirement", "epic"]) },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.storyReviewerRequired(args.type)),
+  );
+  server.registerTool(
+    "zentao_get_story_effort",
+    {
+      title: "禅道需求工时",
+      description: "通过 v1 GET /stories/{id}/estimate 读取需求工时。开源版会失败。",
+      inputSchema: { id: requiredId },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.getObjectEffort("stories", args.id)),
+  );
+  server.registerTool(
+    "zentao_get_bug_effort",
+    {
+      title: "禅道 Bug 工时",
+      description: "通过 v1 GET /bugs/{id}/estimate 读取 Bug 工时。开源版会失败。",
+      inputSchema: { id: requiredId },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.getObjectEffort("bugs", args.id)),
+  );
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_add_story_effort",
+    title: "登记需求工时",
+    schema: {
+      id: requiredId,
+      dates: z.array(z.string()).optional(),
+      consumed: z.array(z.number()).optional(),
+      work: z.array(z.string()).optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.stories.estimate.create", id: args.id }),
+    execute: (args) =>
+      domain.callV1("POST", `/stories/${args.id}/estimate`, {
+        dates: args.dates,
+        consumed: args.consumed,
+        work: args.work,
+        objectType: "story",
+        objectID: args.id,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_add_bug_effort",
+    title: "登记 Bug 工时",
+    schema: {
+      id: requiredId,
+      dates: z.array(z.string()).optional(),
+      consumed: z.array(z.number()).optional(),
+      work: z.array(z.string()).optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.bugs.estimate.create", id: args.id }),
+    execute: (args) =>
+      domain.callV1("POST", `/bugs/${args.id}/estimate`, {
+        dates: args.dates,
+        consumed: args.consumed,
+        work: args.work,
+        objectType: "bug",
+        objectID: args.id,
+      }),
+  });
 }
 
 function registerNamedWrite<T extends z.ZodRawShape>(

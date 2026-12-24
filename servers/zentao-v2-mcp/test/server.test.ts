@@ -247,7 +247,11 @@ const routes = new Map<string, Route>([
         deleteCalls += 1;
         return Response.json({ status: "success" });
       }
-      return Response.json({ id: 12, name: "写周报", status: "wait" });
+      if (request.method === "PUT") {
+        writeCalls += 1;
+        return Response.json({ id: 12, name: "写周报", status: "wait" });
+      }
+      return Response.json({ id: 12, name: "写周报", status: "wait", desc: "周五提交" });
     },
   ],
   ["/tasks/5/estimate", () => Response.json({ effort: [{ id: 1, consumed: 2, work: "修登录" }] })],
@@ -321,6 +325,83 @@ const routes = new Map<string, Route>([
         meetings: [{ id: 61, name: "迭代评审", status: "wait", project: 7 }],
       }),
   ],
+  [
+    "/todos",
+    (_url, request) => {
+      if (request.method === "POST") {
+        writeCalls += 1;
+        return Response.json({ id: 13, name: "新待办" });
+      }
+      return Response.json({
+        page: 1,
+        total: 1,
+        limit: 20,
+        todos: [{ id: 12, name: "写周报", status: "wait" }],
+      });
+    },
+  ],
+  [
+    "/todos/12/finish",
+    () => {
+      writeCalls += 1;
+      return Response.json({ id: 12, name: "写周报", status: "done" });
+    },
+  ],
+  [
+    "/repos",
+    () =>
+      Response.json({
+        page: 1,
+        total: 1,
+        limit: 20,
+        repos: [{ id: 71, name: "mcp-toys" }],
+      }),
+  ],
+  ["/repos/rules", () => Response.json([{ id: 1, name: "protect-main" }])],
+  [
+    "/jobs",
+    () =>
+      Response.json({
+        page: 1,
+        total: 1,
+        limit: 20,
+        jobs: [{ id: 81, name: "nightly" }],
+      }),
+  ],
+  [
+    "/programs/1/stakeholders",
+    () =>
+      Response.json({
+        page: 1,
+        total: 1,
+        limit: 20,
+        stakeholders: [{ id: 91, account: "me", role: "po" }],
+      }),
+  ],
+  [
+    "/users",
+    (_url, request) => {
+      if (request.method === "POST") {
+        writeCalls += 1;
+        return Response.json({ status: "success", id: "5", account: "newbie" });
+      }
+      return Response.json({
+        status: "success",
+        users: [{ id: "1", account: "me", realname: "我" }],
+        pager: { recTotal: 1, recPerPage: 20, pageTotal: 1, pageID: 1 },
+      });
+    },
+  ],
+  [
+    "/users/5",
+    (_url, request) => {
+      if (request.method === "PUT") {
+        writeCalls += 1;
+        return Response.json({ status: "success", id: "5", realname: "新人" });
+      }
+      return Response.json({ status: "success", user: { id: "5", account: "newbie" } });
+    },
+  ],
 ]);
 
 test("registers read-only tools and returns normalized data", async () => {
@@ -344,7 +425,7 @@ test("registers read-only tools and returns normalized data", async () => {
 
     const tools = await client.listTools();
     const names = tools.tools.map((tool) => tool.name);
-    expect(names).toHaveLength(158);
+    expect(names).toHaveLength(196);
     for (const name of [
       "zentao_api_read",
       "zentao_api_write",
@@ -401,6 +482,18 @@ test("registers read-only tools and returns normalized data", async () => {
       "zentao_list_testsuites",
       "zentao_get_department",
       "zentao_list_meetings",
+      "zentao_get_todo",
+      "zentao_create_todo",
+      "zentao_finish_todo",
+      "zentao_activate_todo",
+      "zentao_create_user",
+      "zentao_update_user",
+      "zentao_list_repos",
+      "zentao_list_jobs",
+      "zentao_list_stakeholders",
+      "zentao_assign_bug",
+      "zentao_activate_feedback",
+      "zentao_activate_ticket",
     ]) {
       expect(names).toContain(name);
     }
@@ -628,6 +721,32 @@ test("registers read-only tools and returns normalized data", async () => {
       ),
     ) as { items: Array<{ name?: string }> };
     expect(meetings.items[0]?.name).toBe("迭代评审");
+
+    const todo = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_get_todo", arguments: { id: 12 } })),
+    ) as { name?: string; desc?: string };
+    expect(todo.name).toBe("写周报");
+    expect(todo.desc).toBe("周五提交");
+
+    const repos = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_list_repos", arguments: { limit: 5 } })),
+    ) as { items: Array<{ name?: string }> };
+    expect(repos.items[0]?.name).toBe("mcp-toys");
+
+    const jobs = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_list_jobs", arguments: { limit: 5 } })),
+    ) as { items: Array<{ name?: string }> };
+    expect(jobs.items[0]?.name).toBe("nightly");
+
+    const stakeholders = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_list_stakeholders",
+          arguments: { programId: 1, limit: 5 },
+        }),
+      ),
+    ) as { items: Array<{ account?: string }> };
+    expect(stakeholders.items[0]?.account).toBe("me");
 
     const docs = JSON.parse(
       textOf(await client.callTool({ name: "zentao_list_docs", arguments: { libId: 2 } })),
@@ -888,6 +1007,41 @@ test("gates writes behind ZENTAO_ENABLE_WRITE and confirm", async () => {
       ),
     ) as { data: { id?: number } };
     expect(v1Write.data.id).toBe(31);
+
+    const createdTodo = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_create_todo",
+          arguments: { name: "新待办", confirm: true },
+        }),
+      ),
+    ) as { id?: number };
+    expect(createdTodo.id).toBe(13);
+
+    const finishedTodo = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_finish_todo",
+          arguments: { id: 12, confirm: true },
+        }),
+      ),
+    ) as { status?: string };
+    expect(finishedTodo.status).toBe("done");
+
+    const createdUser = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_create_user",
+          arguments: {
+            account: "newbie",
+            realname: "新人",
+            password: "secret",
+            confirm: true,
+          },
+        }),
+      ),
+    ) as { id?: string };
+    expect(createdUser.id).toBe("5");
   } finally {
     await client.close();
     await server.close();

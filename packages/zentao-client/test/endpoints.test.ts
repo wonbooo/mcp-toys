@@ -25,11 +25,11 @@ function endpoint(id: EndpointId): EndpointSpec {
 
 describe("endpoint catalog", () => {
   test("covers every operation and has unique ids", () => {
-    expect(ENDPOINTS).toHaveLength(145);
-    expect(ENDPOINT_IDS).toHaveLength(145);
+    expect(ENDPOINTS).toHaveLength(181);
+    expect(ENDPOINT_IDS).toHaveLength(181);
     expect(new Set(ENDPOINT_IDS).size).toBe(ENDPOINT_IDS.length);
-    expect(READ_ENDPOINT_IDS).toHaveLength(58);
-    expect(WRITE_ENDPOINT_IDS).toHaveLength(87);
+    expect(READ_ENDPOINT_IDS).toHaveLength(79);
+    expect(WRITE_ENDPOINT_IDS).toHaveLength(102);
     expect(ENDPOINT_BY_ID["files.upload"]?.multipart).toBe(true);
     expect(
       ENDPOINT_BY_ID["tasks.start"]?.bodyFields.find((field) => field.name === "assignedTo")
@@ -69,6 +69,9 @@ describe("endpoint catalog", () => {
     expect(ENDPOINT_BY_ID["v1.meetings.create"]).toBeUndefined();
     expect(ENDPOINT_BY_ID["v1.testsuites.update"]).toBeUndefined();
     expect(ENDPOINT_BY_ID["v1.departments.create"]).toBeUndefined();
+    expect(ENDPOINT_BY_ID["v1.todos.get"]?.apiVersion).toBe("v1");
+    expect(ENDPOINT_BY_ID["v1.programs.stakeholders"]?.method).toBe("GET");
+    expect(ENDPOINT_BY_ID["v1.programs.stakeholders.create"]).toBeUndefined();
   });
 });
 

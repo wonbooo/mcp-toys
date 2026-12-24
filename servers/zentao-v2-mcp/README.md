@@ -14,7 +14,7 @@
 
 ### 列表与详情
 
-`zentao_list_products`、`zentao_get_product`、`zentao_list_programs`、`zentao_get_program`、`zentao_list_projects`、`zentao_get_project`、`zentao_list_executions`、`zentao_get_execution`、`zentao_list_stories`、`zentao_get_story`、`zentao_list_epics`、`zentao_get_epic`、`zentao_list_requirements`、`zentao_get_requirement`、`zentao_list_plans`、`zentao_get_plan`、`zentao_list_releases`、`zentao_get_release`、`zentao_list_builds`、`zentao_get_build`、`zentao_list_testcases`、`zentao_get_testcase`、`zentao_list_testtasks`、`zentao_get_testtask`、`zentao_list_users`、`zentao_get_user`、`zentao_list_feedbacks`、`zentao_get_feedback`、`zentao_list_tickets`、`zentao_get_ticket`、`zentao_list_systems`、`zentao_get_system`、`zentao_get_task`、`zentao_get_bug`、`zentao_list_issues`、`zentao_get_issue`、`zentao_list_risks`、`zentao_get_risk`、`zentao_list_testsuites`、`zentao_get_testsuite`、`zentao_get_department`、`zentao_list_meetings`
+`zentao_list_products`、`zentao_get_product`、`zentao_list_programs`、`zentao_get_program`、`zentao_list_projects`、`zentao_get_project`、`zentao_list_executions`、`zentao_get_execution`、`zentao_list_stories`、`zentao_get_story`、`zentao_list_epics`、`zentao_get_epic`、`zentao_list_requirements`、`zentao_get_requirement`、`zentao_list_plans`、`zentao_get_plan`、`zentao_list_releases`、`zentao_get_release`、`zentao_list_builds`、`zentao_get_build`、`zentao_list_testcases`、`zentao_get_testcase`、`zentao_list_testtasks`、`zentao_get_testtask`、`zentao_list_users`、`zentao_get_user`、`zentao_list_feedbacks`、`zentao_get_feedback`、`zentao_list_tickets`、`zentao_get_ticket`、`zentao_list_systems`、`zentao_get_system`、`zentao_get_task`、`zentao_get_bug`、`zentao_list_issues`、`zentao_get_issue`、`zentao_list_risks`、`zentao_get_risk`、`zentao_list_testsuites`、`zentao_get_testsuite`、`zentao_get_department`、`zentao_list_meetings`、`zentao_get_todo`、`zentao_list_repos`、`zentao_list_repo_rules`、`zentao_list_jobs`、`zentao_list_stakeholders`、`zentao_list_testcase_results`、`zentao_list_product_issues`、`zentao_get_bug_options`、`zentao_list_configurations`、`zentao_get_configuration`、`zentao_get_required_fields`、`zentao_list_langs`、`zentao_list_story_grades`、`zentao_ping`、`zentao_list_tabs`、`zentao_story_reviewer_required`、`zentao_get_story_effort`、`zentao_get_bug_effort`
 
 ### 评论、附件、文档与检索
 
@@ -22,7 +22,7 @@
 
 ### 写操作
 
-`zentao_create_task`、`zentao_update_task`、`zentao_start_task`、`zentao_finish_task`、`zentao_close_task`、`zentao_activate_task`、`zentao_pause_task`、`zentao_restart_task`、`zentao_create_bug`、`zentao_update_bug`、`zentao_resolve_bug`、`zentao_close_bug`、`zentao_activate_bug`、`zentao_confirm_bug`、`zentao_create_story`、`zentao_update_story`、`zentao_change_story`、`zentao_close_story`、`zentao_activate_story`、`zentao_create_program`、`zentao_update_program`、`zentao_create_epic`、`zentao_update_epic`、`zentao_change_epic`、`zentao_close_epic`、`zentao_activate_epic`、`zentao_create_requirement`、`zentao_update_requirement`、`zentao_change_requirement`、`zentao_close_requirement`、`zentao_activate_requirement`、`zentao_create_feedback`、`zentao_update_feedback`、`zentao_assign_feedback`、`zentao_close_feedback`、`zentao_create_ticket`、`zentao_update_ticket`、`zentao_close_ticket`、`zentao_create_system`、`zentao_update_system`、`zentao_create_product`、`zentao_update_product`、`zentao_create_project`、`zentao_update_project`、`zentao_create_execution`、`zentao_update_execution`、`zentao_create_plan`、`zentao_update_plan`、`zentao_link_plan_stories`、`zentao_unlink_plan_stories`、`zentao_link_plan_bugs`、`zentao_unlink_plan_bugs`、`zentao_create_release`、`zentao_update_release`、`zentao_create_build`、`zentao_update_build`、`zentao_create_testcase`、`zentao_update_testcase`、`zentao_create_testtask`、`zentao_update_testtask`、`zentao_run_testcase`、`zentao_add_task_effort`、`zentao_create_issue`、`zentao_update_issue`、`zentao_create_risk`、`zentao_update_risk`、`zentao_create_testsuite`、`zentao_update_department`
+`zentao_create_task`、`zentao_update_task`、`zentao_start_task`、`zentao_finish_task`、`zentao_close_task`、`zentao_activate_task`、`zentao_pause_task`、`zentao_restart_task`、`zentao_create_bug`、`zentao_update_bug`、`zentao_resolve_bug`、`zentao_close_bug`、`zentao_activate_bug`、`zentao_confirm_bug`、`zentao_create_story`、`zentao_update_story`、`zentao_change_story`、`zentao_close_story`、`zentao_activate_story`、`zentao_create_program`、`zentao_update_program`、`zentao_create_epic`、`zentao_update_epic`、`zentao_change_epic`、`zentao_close_epic`、`zentao_activate_epic`、`zentao_create_requirement`、`zentao_update_requirement`、`zentao_change_requirement`、`zentao_close_requirement`、`zentao_activate_requirement`、`zentao_create_feedback`、`zentao_update_feedback`、`zentao_assign_feedback`、`zentao_close_feedback`、`zentao_create_ticket`、`zentao_update_ticket`、`zentao_close_ticket`、`zentao_create_system`、`zentao_update_system`、`zentao_create_product`、`zentao_update_product`、`zentao_create_project`、`zentao_update_project`、`zentao_create_execution`、`zentao_update_execution`、`zentao_create_plan`、`zentao_update_plan`、`zentao_link_plan_stories`、`zentao_unlink_plan_stories`、`zentao_link_plan_bugs`、`zentao_unlink_plan_bugs`、`zentao_create_release`、`zentao_update_release`、`zentao_create_build`、`zentao_update_build`、`zentao_create_testcase`、`zentao_update_testcase`、`zentao_create_testtask`、`zentao_update_testtask`、`zentao_run_testcase`、`zentao_add_task_effort`、`zentao_create_issue`、`zentao_update_issue`、`zentao_create_risk`、`zentao_update_risk`、`zentao_create_testsuite`、`zentao_update_department`、`zentao_create_todo`、`zentao_update_todo`、`zentao_finish_todo`、`zentao_activate_todo`、`zentao_create_user`、`zentao_update_user`、`zentao_activate_feedback`、`zentao_activate_ticket`、`zentao_assign_bug`、`zentao_assign_story`、`zentao_assign_task`、`zentao_review_story`、`zentao_submit_story_review`、`zentao_recall_story`、`zentao_create_mr`、`zentao_batch_create_tasks`、`zentao_link_execution_stories`、`zentao_unlink_execution_stories`、`zentao_add_story_effort`、`zentao_add_bug_effort`
 
 ### 删除
 
@@ -34,7 +34,7 @@
 
 `zentao_list_endpoints`、`zentao_api_read`、`zentao_api_write`
 
-当前共 158 个工具。`zentao_list_endpoints`、`zentao_api_read`、`zentao_api_write` 也能调用已确认可用的 v1 端点，ID 形如 `v1.issues.get`。
+当前共 196 个工具。`zentao_list_endpoints`、`zentao_api_read`、`zentao_api_write` 也能调用已确认可用的 v1 端点，ID 形如 `v1.issues.get`。
 
 ## Resources 与 prompts
 
@@ -100,6 +100,10 @@ bun run relay
 - 文档/Wiki 只能读。v1 有 `GET /doclibs`、`GET /docs`、`GET /docs/{id}`，没有 `POST /docs`。官方 `api/v1/entries/doc.php` 里的 `PUT /docs/{id}` 和 `DELETE /docs/{id}` 实际调用 `story.edit` / `story.delete`，不能当作文档写入或删除。创建文档需要登录页面表单，当前 Token REST 客户端接不到稳定接口。
 - 套件没有官方修改接口；部门没有官方创建接口。
 - 会议只提供列表。官方 `POST /meetings` 实际调用 `risk.create`，`/meetings/{id}` 没有实现。
+- 产品线 entry 缺失。项目集干系人只能列，官方 POST 该路径实际调用 `project.create`。
+- 需求/Bug 工时接口在开源版会返回不支持。
+- `/z/folders`、`/z/files` 源码返回占位数据，`/z/files/{id}/content` 固定返回 `hello`，因此没有做成专用工具。
+- `/branchrules` 需要 GitFox Authorization，不是普通 Token 接口。
 
 ## 开发
 

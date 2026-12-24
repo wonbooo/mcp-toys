@@ -888,6 +888,138 @@ export class ZentaoDomain {
     );
   }
 
+  async getTodo(id: number) {
+    const body = await this.api.callV1<unknown>("GET", `/todos/${id}`);
+    if (!isRecord(body)) throw missing("待办", id);
+    const todo = isRecord(body.todo) ? body.todo : body;
+    return {
+      ...summarizeTodo(todo, this.webUrl),
+      desc: asString(todo.desc),
+      source: "v1",
+    };
+  }
+
+  async listRepos(options: { limit?: number; page?: number } = {}) {
+    return this.listV1Paged("/repos", "repos", (item) => item, {
+      limit: options.limit,
+      page: options.page,
+    });
+  }
+
+  async listRepoRules() {
+    const body = await this.api.callV1<unknown>("GET", "/repos/rules");
+    const items = Array.isArray(body) ? body : isRecord(body) ? asArray(body.rules) : [];
+    return { items, total: items.length, source: "v1" };
+  }
+
+  async listJobs(options: { limit?: number; page?: number; pipeline?: string } = {}) {
+    return this.listV1Paged("/jobs", "jobs", (item) => item, {
+      pipeline: options.pipeline,
+      limit: options.limit,
+      page: options.page,
+    });
+  }
+
+  async listStakeholders(options: { programId: number; limit?: number; page?: number }) {
+    return this.listV1Paged(
+      `/programs/${options.programId}/stakeholders`,
+      "stakeholders",
+      (item) => item,
+      { limit: options.limit, page: options.page },
+    );
+  }
+
+  async listTestcaseResults(options: { caseId: number; version?: number; runId?: number }) {
+    const body = await this.api.callV1<ApiEnvelope>("GET", `/testcases/${options.caseId}/results`, {
+      query: { version: options.version, runID: options.runId },
+    });
+    const items = asArray(isRecord(body) ? body.results : undefined).filter(isRecord);
+    return { items, total: items.length, source: "v1" };
+  }
+
+  async listProductIssues(options: {
+    productId: number;
+    status?: string;
+    search?: string;
+    limit?: number;
+    page?: number;
+  }) {
+    return this.listV1Paged(`/products/${options.productId}/issues`, "issues", (item) => item, {
+      status: options.status,
+      search: options.search,
+      limit: options.limit,
+      page: options.page,
+    });
+  }
+
+  async getBugOptions(options: { productId?: number; executionId?: number } = {}) {
+    const body = await this.api.callV1<unknown>("GET", "/options/bug", {
+      query: { product: options.productId, execution: options.executionId },
+    });
+    return { options: isRecord(body) ? (body.options ?? body) : body, source: "v1" };
+  }
+
+  async listConfigurations() {
+    const body = await this.api.callV1<unknown>("GET", "/configurations");
+    const items = Array.isArray(body) ? body : [];
+    return { items, total: items.length, source: "v1" };
+  }
+
+  async getConfiguration(name: string) {
+    const body = await this.api.callV1<unknown>(
+      "GET",
+      `/configurations/${encodeURIComponent(name)}`,
+    );
+    return { ...(isRecord(body) ? body : { value: body }), source: "v1" };
+  }
+
+  async getRequiredFields() {
+    const body = await this.api.callV1<unknown>("GET", "/requiredFields");
+    return { fields: body, source: "v1" };
+  }
+
+  async listLangs(options: { modules: string; lang?: string }) {
+    const body = await this.api.callV1<unknown>("GET", "/langs", {
+      query: { modules: options.modules, lang: options.lang },
+    });
+    return { lang: body, source: "v1" };
+  }
+
+  async listStoryGrades(options: { type?: string; status?: string } = {}) {
+    const body = await this.api.callV1<unknown>("GET", "/storygrades", {
+      query: { type: options.type, status: options.status },
+    });
+    return { grades: body, source: "v1" };
+  }
+
+  async ping() {
+    const body = await this.api.callV1<unknown>("GET", "/ping");
+    return { ...(isRecord(body) ? body : { result: body }), source: "v1" };
+  }
+
+  async listTabs(module: string) {
+    const body = await this.api.callV1<ApiEnvelope>("GET", `/tabs/${encodeURIComponent(module)}`);
+    const items = asArray(isRecord(body) ? body.tabs : undefined).filter(isRecord);
+    return { items, total: items.length, source: "v1" };
+  }
+
+  async storyReviewerRequired(type: string) {
+    const body = await this.api.callV1<unknown>(
+      "GET",
+      `/storyreviewerrequired/${encodeURIComponent(type)}`,
+    );
+    return { ...(isRecord(body) ? body : { result: body }), source: "v1" };
+  }
+
+  async getObjectEffort(kind: "stories" | "bugs", id: number) {
+    const body = await this.api.callV1<ApiEnvelope>("GET", `/${kind}/${id}/estimate`);
+    return {
+      source: "v1",
+      effort: isRecord(body) ? body.effort : body,
+      note: "开源版没有需求/Bug 工时接口，失败时会返回明确错误。",
+    };
+  }
+
   async listModules(options: { id: number; type: string }) {
     const body = await this.api.callV1<ApiEnvelope>("GET", "/modules", {
       query: { id: options.id, type: options.type },
