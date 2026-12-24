@@ -13,7 +13,13 @@ export type EntityKind =
   | "release"
   | "productplan"
   | "user"
-  | "todo";
+  | "todo"
+  | "program"
+  | "epic"
+  | "requirement"
+  | "feedback"
+  | "ticket"
+  | "doc";
 
 export function summarizeProduct(raw: Raw) {
   return {
@@ -235,6 +241,78 @@ export function summarizeUser(raw: Raw) {
     email: asString(raw.email),
     mobile: asString(raw.mobile),
     type: asString(raw.type),
+  };
+}
+
+export function summarizeProgram(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    name: asString(raw.name),
+    status: asString(raw.status),
+    begin: asString(raw.begin),
+    end: asString(raw.end),
+    owner: accountOf(raw.PM),
+    desc: asString(raw.desc),
+    url: entityUrl(webUrl, "program", id),
+  };
+}
+
+export function summarizeEpic(raw: Raw, webUrl?: string) {
+  return { ...summarizeStory(raw, webUrl), url: entityUrl(webUrl, "epic", idOf(raw.id)) };
+}
+
+export function summarizeRequirement(raw: Raw, webUrl?: string) {
+  return { ...summarizeStory(raw, webUrl), url: entityUrl(webUrl, "requirement", idOf(raw.id)) };
+}
+
+export function summarizeFeedback(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    title: asString(raw.title),
+    status: asString(raw.status),
+    type: asString(raw.type),
+    product: idOf(raw.product),
+    assignedTo: accountOf(raw.assignedTo),
+    openedBy: accountOf(raw.openedBy),
+    url: entityUrl(webUrl, "feedback", id),
+  };
+}
+
+export function summarizeTicket(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    title: asString(raw.title),
+    status: asString(raw.status),
+    type: asString(raw.type),
+    product: idOf(raw.product),
+    assignedTo: accountOf(raw.assignedTo),
+    url: entityUrl(webUrl, "ticket", id),
+  };
+}
+
+export function summarizeSystem(raw: Raw) {
+  return {
+    id: idOf(raw.id),
+    name: asString(raw.name),
+    product: idOf(raw.product),
+    integrated: raw.integrated,
+    desc: asString(raw.desc),
+  };
+}
+
+export function summarizeDoc(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    title: asString(raw.title),
+    lib: idOf(raw.lib),
+    type: asString(raw.type),
+    status: asString(raw.status),
+    addedBy: accountOf(raw.addedBy),
+    url: entityUrl(webUrl, "doc", id),
   };
 }
 

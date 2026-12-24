@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "bun run src/index.ts",
-    "dev": "bun run src/index.ts"
+    "dev": "bun run src/index.ts",
+    "relay": "bun run src/relay-main.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

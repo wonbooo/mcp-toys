@@ -22,3 +22,16 @@ export function dryRunOrExecute<T>(
   }
   return execute();
 }
+
+export async function runWrite(
+  enableWrite: boolean,
+  confirm: boolean | undefined,
+  preview: Record<string, unknown>,
+  execute: () => Promise<unknown>,
+) {
+  const { runTool } = await import("./mcp-helpers.ts");
+  return runTool(async () => {
+    assertWriteEnabled(enableWrite);
+    return dryRunOrExecute(confirm, preview, execute);
+  });
+}

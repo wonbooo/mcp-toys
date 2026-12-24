@@ -18,7 +18,7 @@
 
 ## 服务
 
-- `servers/zentao-v2-mcp`：禅道 MCP server，覆盖需求、计划、发布、用例、用户、附件、评论和工作台查询；默认只读，可开启写操作。工具和配置见 [`servers/zentao-v2-mcp/README.md`](servers/zentao-v2-mcp/README.md)。
+- `servers/zentao-v2-mcp`：禅道 MCP server，覆盖官方 v2 主要模块的专用工具、附件、评论、文档读取和工作台查询；默认只读，可开启写操作。全部工具名见 [`servers/zentao-v2-mcp/README.md`](servers/zentao-v2-mcp/README.md)。
 - `servers/feishu-work-mcp`：飞书开放平台的 MCP server，包含消息、文档、评论、任务、日历、电子表格、多维表格、云空间、审批等 44 个工具；工具和配置见 [`servers/feishu-work-mcp/README.md`](servers/feishu-work-mcp/README.md)。
 
 ## 共享库

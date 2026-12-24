@@ -15,6 +15,8 @@ const PAGE_QUERY: EndpointQueryParam[] = [
 const FIELD_DESCRIPTION_FIXES: Record<string, Record<string, string>> = {
   "tasks.start": { assignedTo: "指派给" },
   "tasks.finish": { assignedTo: "指派给" },
+  "programs.create": { PM: "项目集负责人" },
+  "programs.update": { PM: "项目集负责人" },
 };
 
 const EXTRA_ENDPOINTS: EndpointSpec[] = [

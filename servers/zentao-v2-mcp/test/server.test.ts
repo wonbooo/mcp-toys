@@ -167,6 +167,22 @@ const routes = new Map<string, Route>([
       }),
   ],
   ["/files/3", () => Response.json({ status: "success", id: 3, title: "a.txt" })],
+  [
+    "/programs",
+    () =>
+      Response.json({
+        status: "success",
+        programs: [{ id: "1", name: "项目集A", status: "doing" }],
+        pager: { recTotal: 1, recPerPage: 20, pageTotal: 1, pageID: 1 },
+      }),
+  ],
+  [
+    "/programs/1",
+    () =>
+      Response.json({ status: "success", program: { id: "1", name: "项目集A", status: "doing" } }),
+  ],
+  ["/actions", () => Response.json({ status: "fail", message: "no comment api" }, { status: 404 })],
+  ["/comments", () => Response.json({ status: "fail", message: "missing" }, { status: 404 })],
 ]);
 
 test("registers read-only tools and returns normalized data", async () => {
@@ -214,6 +230,25 @@ test("registers read-only tools and returns normalized data", async () => {
       "zentao_create_task",
       "zentao_resolve_bug",
       "zentao_upload_file",
+      "zentao_list_programs",
+      "zentao_get_program",
+      "zentao_list_epics",
+      "zentao_list_requirements",
+      "zentao_list_feedbacks",
+      "zentao_list_tickets",
+      "zentao_list_systems",
+      "zentao_create_product",
+      "zentao_create_project",
+      "zentao_create_execution",
+      "zentao_unlink_plan_stories",
+      "zentao_link_plan_bugs",
+      "zentao_assign_feedback",
+      "zentao_rename_file",
+      "zentao_delete_file",
+      "zentao_download_file",
+      "zentao_list_docs",
+      "zentao_search",
+      "zentao_effort_stats",
     ]) {
       expect(names).toContain(name);
     }
@@ -350,8 +385,14 @@ test("registers read-only tools and returns normalized data", async () => {
     expect(file.filename).toBe("a.txt");
     expect(Buffer.from(file.contentBase64 ?? "", "base64").toString()).toBe("file-bytes");
 
+    const programs = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_list_programs", arguments: { limit: 5 } })),
+    ) as { items: Array<{ name?: string }> };
+    expect(programs.items[0]?.name).toBe("项目集A");
+
     const resources = await client.listResources();
-    expect(resources.resources.length).toBeGreaterThanOrEqual(0);
+    expect(resources.resources.some((item) => item.uri === "zentao://whoami")).toBe(true);
+    expect(resources.resources.length).toBeGreaterThan(0);
     const templates = await client.listResourceTemplates();
     expect(
       templates.resourceTemplates.some((item) => item.uriTemplate.includes("zentao://task/")),
@@ -425,6 +466,13 @@ test("gates writes behind ZENTAO_ENABLE_WRITE and confirm", async () => {
       ),
     ) as { dryRun: boolean };
     expect(taskDryRun.dryRun).toBe(true);
+
+    const commentFail = await client.callTool({
+      name: "zentao_add_comment",
+      arguments: { objectType: "story", id: 21, comment: "x", confirm: true },
+    });
+    expect(commentFail.isError).toBe(true);
+    expect(textOf(commentFail)).toContain("发评论失败");
   } finally {
     await client.close();
     await server.close();

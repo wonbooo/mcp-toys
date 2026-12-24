@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import {
   type ApiEnvelope,
@@ -26,15 +26,22 @@ import {
   detailTask,
   summarizeBug,
   summarizeBuild,
+  summarizeDoc,
+  summarizeEpic,
   summarizeExecution,
+  summarizeFeedback,
   summarizePlan,
   summarizeProduct,
+  summarizeProgram,
   summarizeProject,
   summarizeRelease,
+  summarizeRequirement,
   summarizeStory,
+  summarizeSystem,
   summarizeTask,
   summarizeTestcase,
   summarizeTesttask,
+  summarizeTicket,
   summarizeTodo,
   summarizeUser,
 } from "../normalize.ts";
@@ -712,17 +719,51 @@ export class ZentaoDomain {
   }
 
   async addComment(objectType: CommentObjectType, id: number, comment: string) {
-    try {
-      return await this.api.callV1("POST", "/actions", {
-        body: { objectType, objectID: id, comment, action: "commented" },
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new ZentaoError(
-        `发评论失败：REST Token API 没有稳定的独立评论写入接口。已尝试 v1 POST /actions。${message}`,
-        { kind: "api", detail: error instanceof ZentaoError ? error.detail : error },
-      );
+    const attempts: Array<{ name: string; run: () => Promise<unknown> }> = [
+      {
+        name: "v1 POST /actions",
+        run: () =>
+          this.api.callV1("POST", "/actions", {
+            body: { objectType, objectID: id, comment, action: "commented" },
+          }),
+      },
+      {
+        name: "v1 POST /comments",
+        run: () =>
+          this.api.callV1("POST", "/comments", {
+            body: { objectType, objectID: id, comment },
+          }),
+      },
+      {
+        name: "v2 POST /actions",
+        run: () =>
+          this.api.request("POST", "/actions", {
+            body: { objectType, objectID: id, comment, action: "commented" },
+          }),
+      },
+    ];
+    const failures: Array<{ name: string; error: string }> = [];
+    for (const attempt of attempts) {
+      try {
+        const data = await attempt.run();
+        return {
+          ok: true,
+          via: attempt.name,
+          verified: false,
+          note: "该入口未在真实禅道上验证。成功只表示这次请求没有报错。",
+          data,
+        };
+      } catch (error) {
+        failures.push({
+          name: attempt.name,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
+    throw new ZentaoError(
+      `发评论失败：已尝试 ${failures.map((item) => item.name).join("、")}，全部失败。官方 v2 没有独立评论写入接口。`,
+      { kind: "api", detail: failures },
+    );
   }
 
   async uploadFile(options: {
@@ -764,6 +805,294 @@ export class ZentaoDomain {
     const body = await this.api.callV1<unknown>("GET", "/groups");
     const items = isRecord(body) ? asArray(body.groups) : Array.isArray(body) ? body : [];
     return { items: items.filter(isRecord), total: items.length, source: "v1" };
+  }
+
+  async listPrograms(options: { status?: string; limit?: number; page?: number } = {}) {
+    return this.listPaged("/programs", "programs", (item) => summarizeProgram(item, this.webUrl), {
+      status: options.status ?? "all",
+      limit: options.limit,
+      page: options.page,
+    });
+  }
+
+  async getProgram(id: number) {
+    const body = await this.api.call<ApiEnvelope>("programs.get", {
+      pathParams: { programID: id },
+    });
+    const program = unwrap(body, "program");
+    if (!program) throw missing("项目集", id);
+    return summarizeProgram(program, this.webUrl);
+  }
+
+  async listEpics(options: {
+    productId: number;
+    browseType?: string;
+    limit?: number;
+    page?: number;
+  }) {
+    return this.listPaged(
+      `/products/${options.productId}/epics`,
+      "epics",
+      (item) => summarizeEpic(item, this.webUrl),
+      { browseType: options.browseType ?? "allstory", limit: options.limit, page: options.page },
+    );
+  }
+
+  async getEpic(id: number) {
+    const body = await this.api.call<ApiEnvelope>("epics.get", { pathParams: { storyID: id } });
+    const epic = unwrap(body, "epic") ?? unwrap(body, "story");
+    if (!epic) throw missing("业务需求", id);
+    return { ...summarizeEpic(epic, this.webUrl), spec: asString(epic.spec) };
+  }
+
+  async listRequirements(options: {
+    productId: number;
+    browseType?: string;
+    limit?: number;
+    page?: number;
+  }) {
+    return this.listPaged(
+      `/products/${options.productId}/requirements`,
+      "requirements",
+      (item) => summarizeRequirement(item, this.webUrl),
+      { browseType: options.browseType ?? "allstory", limit: options.limit, page: options.page },
+    );
+  }
+
+  async getRequirement(id: number) {
+    const body = await this.api.call<ApiEnvelope>("requirements.get", {
+      pathParams: { storyID: id },
+    });
+    const requirement = unwrap(body, "requirement") ?? unwrap(body, "story");
+    if (!requirement) throw missing("用户需求", id);
+    return { ...summarizeRequirement(requirement, this.webUrl), spec: asString(requirement.spec) };
+  }
+
+  async listFeedbacks(options: {
+    productId: number;
+    browseType?: string;
+    limit?: number;
+    page?: number;
+  }) {
+    return this.listPaged(
+      `/products/${options.productId}/feedbacks`,
+      "feedbacks",
+      (item) => summarizeFeedback(item, this.webUrl),
+      { browseType: options.browseType ?? "all", limit: options.limit, page: options.page },
+    );
+  }
+
+  async getFeedback(id: number) {
+    const body = await this.api.call<ApiEnvelope>("feedbacks.get", {
+      pathParams: { feedbackID: id },
+    });
+    const feedback = unwrap(body, "feedback");
+    if (!feedback) throw missing("反馈", id);
+    return { ...summarizeFeedback(feedback, this.webUrl), desc: asString(feedback.desc) };
+  }
+
+  async listTickets(options: {
+    productId: number;
+    browseType?: string;
+    limit?: number;
+    page?: number;
+  }) {
+    return this.listPaged(
+      `/products/${options.productId}/tickets`,
+      "tickets",
+      (item) => summarizeTicket(item, this.webUrl),
+      { browseType: options.browseType ?? "all", limit: options.limit, page: options.page },
+    );
+  }
+
+  async getTicket(id: number) {
+    const body = await this.api.call<ApiEnvelope>("tickets.get", { pathParams: { ticketID: id } });
+    const ticket = unwrap(body, "ticket");
+    if (!ticket) throw missing("工单", id);
+    return { ...summarizeTicket(ticket, this.webUrl), desc: asString(ticket.desc) };
+  }
+
+  async listSystems(options: { productId: number; limit?: number }) {
+    const result = await this.api.callAll<Raw>("products.systems", {
+      pathParams: { productID: options.productId },
+      pageSize: SCAN_PAGE_SIZE,
+      maxPages: SCAN_MAX_PAGES,
+      maxItems: SCAN_MAX_ITEMS,
+    });
+    return pageSlice(
+      result.items.map(summarizeSystem),
+      clamp(options.limit ?? 20, 1, 200),
+      result.truncated,
+    );
+  }
+
+  async getSystem(id: number, productId?: number) {
+    if (productId !== undefined) {
+      const listed = await this.listSystems({ productId, limit: 200 });
+      const found = listed.items.find((item) => Number(item.id) === id);
+      if (found) {
+        return {
+          ...found,
+          note: "官方 v2 没有应用详情 GET，结果来自产品应用列表。",
+        };
+      }
+    }
+    return {
+      id,
+      found: false,
+      note: "官方 v2 没有 GET /systems/{id}。请提供 productId 以便从应用列表查找。",
+    };
+  }
+
+  async renameFile(fileID: number, fileName: string) {
+    return this.api.call("files.rename", { body: { fileID, fileName } });
+  }
+
+  async deleteFile(fileID: number) {
+    return this.api.call("files.delete", { pathParams: { fileID } });
+  }
+
+  async downloadFileTo(fileID: number, savePath: string) {
+    const file = await this.api.downloadFile(fileID);
+    await writeFile(savePath, file.bytes);
+    return {
+      id: fileID,
+      savePath,
+      filename: file.filename,
+      contentType: file.contentType,
+      size: file.bytes.byteLength,
+    };
+  }
+
+  async listDocLibs() {
+    const body = await this.api.callV1<ApiEnvelope>("GET", "/doclibs");
+    const items = asArray(isRecord(body) ? body.libs : undefined).filter(isRecord);
+    return { items, total: items.length, source: "v1" };
+  }
+
+  async listDocs(libId?: number) {
+    const body = await this.api.callV1<ApiEnvelope>("GET", "/docs", {
+      query: libId === undefined ? undefined : { lib: libId },
+    });
+    const items = asArray(isRecord(body) ? body.docs : undefined)
+      .filter(isRecord)
+      .map((item) => summarizeDoc(item, this.webUrl));
+    return { items, total: items.length, source: "v1" };
+  }
+
+  async getDoc(id: number) {
+    const body = await this.api.callV1<unknown>("GET", `/docs/${id}`);
+    if (!isRecord(body)) throw missing("文档", id);
+    const doc = isRecord(body.doc) ? body.doc : body;
+    return { ...summarizeDoc(doc, this.webUrl), content: asString(doc.content), source: "v1" };
+  }
+
+  async listKanbanProjects(options: { limit?: number } = {}) {
+    const listed = await this.api.callAll<Raw>("projects.list", {
+      query: { browseType: "all" },
+      pageSize: SCAN_PAGE_SIZE,
+      maxPages: SCAN_MAX_PAGES,
+      maxItems: SCAN_MAX_ITEMS,
+    });
+    const items = listed.items
+      .filter((item) => asString(item.model) === "kanban")
+      .map((item) => summarizeProject(item, this.webUrl));
+    return {
+      ...pageSlice(items, clamp(options.limit ?? 20, 1, 200), listed.truncated),
+      note: "官方 v1/v2 没有独立看板列接口。这里只列出 model=kanban 的项目。",
+    };
+  }
+
+  async search(keyword: string, options: { limit?: number } = {}) {
+    const limit = clamp(options.limit ?? 20, 1, 200);
+    const needle = keyword.trim().toLowerCase();
+    if (!needle) throw new ZentaoError("请提供搜索关键词。", { kind: "config" });
+
+    const products = (await this.products("all")).items;
+    const executions = (await this.executions("all")).items;
+    const hits: Array<Record<string, unknown>> = [];
+
+    const productPages = await mapLimit(products, this.api.config.concurrency, async (product) => {
+      const id = idOf(product.id);
+      if (id === undefined) return [] as Raw[];
+      const [bugs, stories] = await Promise.all([
+        this.api.callAll<Raw>("products.bugs", {
+          pathParams: { productID: Number(id) },
+          query: { browseType: "all" },
+          pageSize: SCAN_PAGE_SIZE,
+          maxPages: 5,
+          maxItems: 2000,
+        }),
+        this.api.callAll<Raw>("products.stories", {
+          pathParams: { productID: Number(id) },
+          query: { browseType: "allstory" },
+          pageSize: SCAN_PAGE_SIZE,
+          maxPages: 5,
+          maxItems: 2000,
+        }),
+      ]);
+      return [
+        ...bugs.items.map((item) => ({ ...item, __kind: "bug" })),
+        ...stories.items.map((item) => ({ ...item, __kind: "story" })),
+      ];
+    });
+
+    const taskPages = await mapLimit(executions, this.api.config.concurrency, async (execution) => {
+      const id = idOf(execution.id);
+      if (id === undefined) return [] as Raw[];
+      const tasks = await this.api.callAll<Raw>("executions.tasks", {
+        pathParams: { executionID: Number(id) },
+        query: { status: "all" },
+        pageSize: SCAN_PAGE_SIZE,
+        maxPages: 5,
+        maxItems: 2000,
+      });
+      return tasks.items.map((item) => ({ ...item, __kind: "task" }));
+    });
+
+    for (const raw of [...productPages.flat(), ...taskPages.flat()]) {
+      const item = raw as Raw;
+      const title = `${asString(item.title) ?? ""} ${asString(item.name) ?? ""}`.toLowerCase();
+      if (!title.includes(needle)) continue;
+      hits.push({
+        kind: asString(item.__kind),
+        id: idOf(item.id),
+        title: asString(item.title) ?? asString(item.name),
+        status: asString(item.status),
+      });
+      if (hits.length >= limit) break;
+    }
+
+    return {
+      keyword,
+      items: hits,
+      total: hits.length,
+      truncated: hits.length >= limit,
+      note: "官方 v1/v2 没有全局搜索接口。这里按产品扫描 Bug/需求，并按执行扫描任务，每类最多 5 页。",
+    };
+  }
+
+  async effortStats(options: { taskId?: number; year?: string } = {}) {
+    if (options.taskId !== undefined) {
+      const body = await this.api.callV1<ApiEnvelope>("GET", `/tasks/${options.taskId}/estimate`);
+      return { source: "v1", taskId: options.taskId, effort: isRecord(body) ? body.effort : body };
+    }
+    try {
+      const body = await this.api.callV1<unknown>("GET", "/reports", {
+        query: { year: options.year },
+      });
+      return {
+        source: "v1",
+        report: body,
+        note: "来自 v1 GET /reports。字段取决于实例是否开放报表。",
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new ZentaoError(`工时统计失败：v1 /reports 不可用。${message}`, {
+        kind: "api",
+        detail: error instanceof ZentaoError ? error.detail : error,
+      });
+    }
   }
 
   private async loadProfile() {

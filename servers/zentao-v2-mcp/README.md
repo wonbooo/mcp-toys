@@ -1,59 +1,44 @@
 # zentao-v2-mcp
 
-禅道 v2 API 的 MCP server。用 Bun + TypeScript 编写，默认走 stdio，可直接接入 Claude Code、Cursor、VS Code 等 MCP 客户端。
+禅道 MCP server。用 Bun + TypeScript 编写，默认走 stdio。
 
 默认只读；设置 `ZENTAO_ENABLE_WRITE=1` 后开放写操作，且每次写调用都要显式传 `confirm=true`。底层客户端在 [`packages/zentao-client`](../../packages/zentao-client/README.md)。
 
-官方 v2 没有的详情或动作，会在实例支持时改走 REST v1（把 `ZENTAO_BASE_URL` 里的 `/api.php/v2` 换成 `/api.php/v1`）。v1 也失败时，结果里会写明原因，不会编造数据。
+官方 v2 没有的详情或动作，会在实例支持时改走 REST v1。v1 也失败时，结果里会写明原因，不会编造数据。发评论会依次尝试多个入口，这些入口都未在真实禅道验证。
 
-## 工具
+## 全部工具
 
 ### 连接与工作台
 
-| 工具                       | 说明                                                                      |
-| -------------------------- | ------------------------------------------------------------------------- |
-| `zentao_whoami`            | 探活并返回当前用户资料                                                    |
-| `zentao_list_my_tasks`     | 我的任务。每执行最多扫 50 页 / 20000 条，可用 `maxPages`、`maxItems` 调整 |
-| `zentao_list_my_bugs`      | 我的 Bug。每产品最多扫 50 页 / 20000 条                                   |
-| `zentao_list_my_stories`   | 我的需求                                                                  |
-| `zentao_list_my_testcases` | 我创建的用例                                                              |
-| `zentao_list_my_todos`     | 我的待办，依赖 v1                                                         |
-| `zentao_list_my_projects`  | 我负责或创建的项目                                                        |
+`zentao_whoami`、`zentao_list_my_tasks`、`zentao_list_my_bugs`、`zentao_list_my_stories`、`zentao_list_my_testcases`、`zentao_list_my_todos`、`zentao_list_my_projects`
 
 ### 列表与详情
 
-产品、项目、执行、需求、计划、发布、版本、用例、测试单、用户都有列表/详情工具，例如 `zentao_list_stories`、`zentao_get_story`、`zentao_get_project`。项目、版本、发布、测试单在 v2 没有详情 GET 时，会尝试 v1，再不行就从列表回填并在结果里注明。
+`zentao_list_products`、`zentao_get_product`、`zentao_list_programs`、`zentao_get_program`、`zentao_list_projects`、`zentao_get_project`、`zentao_list_executions`、`zentao_get_execution`、`zentao_list_stories`、`zentao_get_story`、`zentao_list_epics`、`zentao_get_epic`、`zentao_list_requirements`、`zentao_get_requirement`、`zentao_list_plans`、`zentao_get_plan`、`zentao_list_releases`、`zentao_get_release`、`zentao_list_builds`、`zentao_get_build`、`zentao_list_testcases`、`zentao_get_testcase`、`zentao_list_testtasks`、`zentao_get_testtask`、`zentao_list_users`、`zentao_get_user`、`zentao_list_feedbacks`、`zentao_get_feedback`、`zentao_list_tickets`、`zentao_get_ticket`、`zentao_list_systems`、`zentao_get_system`、`zentao_get_task`、`zentao_get_bug`
 
-### 评论、附件与组织
+### 评论、附件、文档与检索
 
-| 工具                                                                     | 说明                                                     |
-| ------------------------------------------------------------------------ | -------------------------------------------------------- |
-| `zentao_list_comments`                                                   | 从对象详情的 `actions` 读取评论                          |
-| `zentao_add_comment`                                                     | 尝试 v1 `POST /actions` 发评论；接口不存在时返回明确失败 |
-| `zentao_read_file`                                                       | 读取附件，超过 2MB 只返回前一段                          |
-| `zentao_upload_file`                                                     | multipart 上传并关联 bug/story/task/testcase             |
-| `zentao_list_departments` / `zentao_list_modules` / `zentao_list_groups` | 走 v1                                                    |
+`zentao_list_comments`、`zentao_add_comment`、`zentao_read_file`、`zentao_upload_file`、`zentao_rename_file`、`zentao_delete_file`、`zentao_download_file`、`zentao_list_departments`、`zentao_list_modules`、`zentao_list_groups`、`zentao_list_doclibs`、`zentao_list_docs`、`zentao_get_doc`、`zentao_list_kanban_projects`、`zentao_search`、`zentao_effort_stats`
 
 ### 写操作
 
-开启写模式后可用：`zentao_create_task`、`zentao_update_task`、`zentao_start_task`、`zentao_finish_task`、`zentao_close_task`、`zentao_activate_task`、`zentao_pause_task`、`zentao_restart_task`、`zentao_create_bug`、`zentao_update_bug`、`zentao_resolve_bug`、`zentao_close_bug`、`zentao_activate_bug`、`zentao_confirm_bug`、`zentao_create_story`、`zentao_update_story`、`zentao_change_story`、`zentao_close_story`、`zentao_activate_story`、`zentao_run_testcase`、`zentao_add_task_effort`、`zentao_link_plan_stories`。
+`zentao_create_task`、`zentao_update_task`、`zentao_start_task`、`zentao_finish_task`、`zentao_close_task`、`zentao_activate_task`、`zentao_pause_task`、`zentao_restart_task`、`zentao_create_bug`、`zentao_update_bug`、`zentao_resolve_bug`、`zentao_close_bug`、`zentao_activate_bug`、`zentao_confirm_bug`、`zentao_create_story`、`zentao_update_story`、`zentao_change_story`、`zentao_close_story`、`zentao_activate_story`、`zentao_create_program`、`zentao_update_program`、`zentao_create_epic`、`zentao_update_epic`、`zentao_change_epic`、`zentao_close_epic`、`zentao_activate_epic`、`zentao_create_requirement`、`zentao_update_requirement`、`zentao_change_requirement`、`zentao_close_requirement`、`zentao_activate_requirement`、`zentao_create_feedback`、`zentao_update_feedback`、`zentao_assign_feedback`、`zentao_close_feedback`、`zentao_create_ticket`、`zentao_update_ticket`、`zentao_close_ticket`、`zentao_create_system`、`zentao_update_system`、`zentao_create_product`、`zentao_update_product`、`zentao_create_project`、`zentao_update_project`、`zentao_create_execution`、`zentao_update_execution`、`zentao_create_plan`、`zentao_update_plan`、`zentao_link_plan_stories`、`zentao_unlink_plan_stories`、`zentao_link_plan_bugs`、`zentao_unlink_plan_bugs`、`zentao_create_release`、`zentao_update_release`、`zentao_create_testcase`、`zentao_update_testcase`、`zentao_create_testtask`、`zentao_update_testtask`、`zentao_run_testcase`、`zentao_add_task_effort`
 
 ### 通用 API
 
-| 工具                    | 说明                                                |
-| ----------------------- | --------------------------------------------------- |
-| `zentao_list_endpoints` | 列出端点目录（含附件上传/读取）                     |
-| `zentao_api_read`       | 调用任意 GET 端点                                   |
-| `zentao_api_write`      | 调用任意 JSON 写端点；上传请用 `zentao_upload_file` |
+`zentao_list_endpoints`、`zentao_api_read`、`zentao_api_write`
+
+当前共 120 个工具。
 
 ## Resources 与 prompts
 
-- Resources：`zentao://task/{id}`、`zentao://bug/{id}`、`zentao://story/{id}`、`zentao://product/{id}`、`zentao://project/{id}`、`zentao://testcase/{id}`
-- Prompts：`zentao_my_bugs`、`zentao_daily_report`、`zentao_triage_bug`
+静态资源：`zentao://whoami`、`zentao://products`、`zentao://projects`、`zentao://my/tasks`、`zentao://my/bugs`
+
+模板：`zentao://task/{id}`、`zentao://bug/{id}`、`zentao://story/{id}`、`zentao://product/{id}`、`zentao://project/{id}`、`zentao://testcase/{id}`
+
+Prompts：`zentao_my_bugs`、`zentao_daily_report`、`zentao_triage_bug`
 
 ## 配置
-
-通过环境变量配置，不要把 Token 或密码写进仓库。
 
 | 变量                  | 必填 | 说明                                                             |
 | --------------------- | ---- | ---------------------------------------------------------------- |
@@ -66,6 +51,19 @@
 | `ZENTAO_CONCURRENCY`  | 否   | 默认 `4`                                                         |
 | `ZENTAO_ENABLE_WRITE` | 否   | 设为 `1` / `true` 才允许写操作                                   |
 
+没有 Token 时，直接配 `ZENTAO_ACCOUNT` + `ZENTAO_PASSWORD` 即可，不必依赖外部 relay。
+
+可选本机 relay：
+
+```powershell
+$env:ZENTAO_RELAY_TARGET = "https://your-zentao.example.com/api.php/v2"
+$env:ZENTAO_ACCOUNT = "your-account"
+$env:ZENTAO_PASSWORD = "your-password"
+bun run relay
+```
+
+然后把 MCP 的 `ZENTAO_BASE_URL` 设为 `http://127.0.0.1:9099/api.php/v2`。relay 监听端口可用 `ZENTAO_RELAY_PORT` 修改。
+
 ## 接入 MCP 客户端
 
 ```json
@@ -77,6 +75,7 @@
       "env": {
         "ZENTAO_BASE_URL": "https://your-zentao.example.com/api.php/v2",
         "ZENTAO_ACCOUNT": "your-account",
+        "ZENTAO_PASSWORD": "your-password",
         "ZENTAO_WEB_URL": "https://your-zentao.example.com"
       }
     }
@@ -84,16 +83,15 @@
 }
 ```
 
-需要写操作时在 `env` 里加 `"ZENTAO_ENABLE_WRITE": "1"`。
-
 ## 已知限制
 
-- 任务列表只能按执行查；Bug 列表只能按产品查，`browseType=assignedtome` 不可靠，所以在本地过滤。
-- 官方 v2 没有项目/版本/发布/测试单详情 GET。
-- 独立发评论没有稳定的 Token REST 入口；`zentao_add_comment` 只尝试 v1 `/actions`。
+- 任务列表只能按执行查；Bug 列表只能按产品查。
+- 官方 v2 没有项目/版本/发布/测试单/应用详情 GET。
+- 发评论入口未在真实禅道验证。
+- 没有独立看板列接口，只能列出看板项目。
+- 没有官方全局搜索，`zentao_search` 是受限扫描。
 - 用户列表在部分账号上会 403。
-- 文档/Wiki 写入、看板、全局搜索没有接到稳定接口，未做成工具。
-- 仓库不包含 token-relay 实现。
+- 文档写入、Wiki 编辑没有接到稳定接口。
 
 ## 开发
 
@@ -103,4 +101,4 @@ bun run check
 bun test
 ```
 
-测试使用 `Bun.serve` 起本地 mock API，不会访问真实禅道。
+测试使用本地 mock API，不会访问真实禅道。

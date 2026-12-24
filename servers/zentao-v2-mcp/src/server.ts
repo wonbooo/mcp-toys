@@ -11,6 +11,7 @@ import {
 import { z } from "zod";
 import type { CommentObjectType, ZentaoDomain } from "./client/domain.ts";
 import { runTool } from "./mcp-helpers.ts";
+import { registerMoreTools } from "./tools-more.ts";
 import { assertWriteEnabled, dryRunOrExecute } from "./write.ts";
 
 export interface ServerOptions {
@@ -22,6 +23,7 @@ export function createServer(domain: ZentaoDomain, options: ServerOptions): McpS
   registerCuratedTools(server, domain);
   registerGenericTools(server, domain, options);
   registerWriteTools(server, domain, options);
+  registerMoreTools(server, domain, options);
   registerResources(server, domain);
   registerPrompts(server);
   return server;
@@ -902,7 +904,7 @@ function registerWriteTools(server: McpServer, domain: ZentaoDomain, options: Se
     {
       title: "发表禅道评论",
       description:
-        "给任务、Bug、需求、用例或待办追加评论。会尝试 v1 POST /actions；若实例没有该入口，返回明确失败，不会伪造成功。",
+        "给任务、Bug、需求、用例或待办追加评论。会依次尝试 v1 POST /actions、v1 POST /comments、v2 POST /actions。这些入口都未在真实禅道验证；全部失败时返回明确错误，不会伪造成功。",
       inputSchema: {
         objectType: commentTypeSchema,
         id: requiredId,
@@ -994,6 +996,68 @@ function registerWriteTools(server: McpServer, domain: ZentaoDomain, options: Se
 }
 
 function registerResources(server: McpServer, domain: ZentaoDomain): void {
+  const staticResources: Array<{
+    name: string;
+    uri: string;
+    title: string;
+    read: () => Promise<unknown>;
+  }> = [
+    { name: "whoami", uri: "zentao://whoami", title: "当前用户", read: () => domain.whoami() },
+    {
+      name: "products",
+      uri: "zentao://products",
+      title: "产品列表",
+      read: () => domain.listProducts({ limit: 50 }),
+    },
+    {
+      name: "projects",
+      uri: "zentao://projects",
+      title: "项目列表",
+      read: () => domain.listProjects({ limit: 50 }),
+    },
+    {
+      name: "my-tasks",
+      uri: "zentao://my/tasks",
+      title: "我的任务",
+      read: () => domain.listMyTasks({ limit: 50 }),
+    },
+    {
+      name: "my-bugs",
+      uri: "zentao://my/bugs",
+      title: "我的 Bug",
+      read: () => domain.listMyBugs({ limit: 50 }),
+    },
+  ];
+
+  for (const item of staticResources) {
+    server.registerResource(
+      item.name,
+      item.uri,
+      { title: item.title, mimeType: "application/json" },
+      async (uri) => {
+        try {
+          const data = await item.read();
+          return {
+            contents: [
+              { uri: uri.href, mimeType: "application/json", text: JSON.stringify(data, null, 2) },
+            ],
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            contents: [
+              {
+                uri: uri.href,
+                mimeType: "application/json",
+                text: JSON.stringify({ error: message }, null, 2),
+              },
+            ],
+          };
+        }
+      },
+    );
+  }
+
   const templates: Array<{
     name: string;
     template: string;
@@ -1041,7 +1105,51 @@ function registerResources(server: McpServer, domain: ZentaoDomain): void {
   for (const item of templates) {
     server.registerResource(
       item.name,
-      new ResourceTemplate(item.template, { list: undefined }),
+      new ResourceTemplate(item.template, {
+        list: async () => {
+          try {
+            if (item.name === "product") {
+              const listed = await domain.listProducts({ limit: 50 });
+              return {
+                resources: listed.items.map((entry) => ({
+                  uri: `zentao://product/${entry.id}`,
+                  name: String(entry.name ?? entry.id),
+                })),
+              };
+            }
+            if (item.name === "project") {
+              const listed = await domain.listProjects({ limit: 50 });
+              return {
+                resources: listed.items.map((entry) => ({
+                  uri: `zentao://project/${entry.id}`,
+                  name: String(entry.name ?? entry.id),
+                })),
+              };
+            }
+            if (item.name === "task") {
+              const listed = await domain.listMyTasks({ limit: 50 });
+              return {
+                resources: listed.items.map((entry) => ({
+                  uri: `zentao://task/${entry.id}`,
+                  name: String(entry.title ?? entry.id),
+                })),
+              };
+            }
+            if (item.name === "bug") {
+              const listed = await domain.listMyBugs({ limit: 50 });
+              return {
+                resources: listed.items.map((entry) => ({
+                  uri: `zentao://bug/${entry.id}`,
+                  name: String(entry.title ?? entry.id),
+                })),
+              };
+            }
+          } catch {
+            return { resources: [] };
+          }
+          return { resources: [] };
+        },
+      }),
       { title: item.title, mimeType: "application/json" },
       async (uri, variables) => {
         const id = Number(variables.id);

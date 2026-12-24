@@ -54,6 +54,8 @@ await client.uploadFile({
 | `ZENTAO_CONCURRENCY` | 否   | 默认 `4`           |
 | `ZENTAO_WEB_URL`     | 否   | 仅保存在 config 里 |
 
+认证优先用账号密码自动登录，或直接提供 Token。可选 relay 见 MCP README。
+
 ## 重新生成端点目录
 
 ```powershell
