@@ -371,6 +371,21 @@ export const V1_ENDPOINTS: V1EndpointSpec[] = [
     collectionKey: "bugs",
   }),
   v1({
+    id: "v1.products.projects",
+    method: "GET",
+    path: "/products/{productID}/projects",
+    tag: "Project",
+    summary: "列出产品下的项目",
+    pathParams: ["productID"],
+    queryParams: [
+      query("status", false, "string", "状态，默认 all"),
+      query("order", false, "string", "排序"),
+      ...PAGE_QUERY,
+    ],
+    bodyFields: [],
+    collectionKey: "projects",
+  }),
+  v1({
     id: "v1.executions.bugs",
     method: "GET",
     path: "/executions/{executionID}/bugs",

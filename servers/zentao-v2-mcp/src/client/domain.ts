@@ -115,7 +115,21 @@ export class ZentaoDomain {
     };
   }
 
-  async listProducts(options: { browseType?: BrowseType; limit?: number; page?: number } = {}) {
+  async listProducts(
+    options: { programId?: number; browseType?: BrowseType; limit?: number; page?: number } = {},
+  ) {
+    if (options.programId !== undefined) {
+      return this.listPaged(
+        `/programs/${options.programId}/products`,
+        "products",
+        summarizeProduct,
+        {
+          browseType: options.browseType ?? "all",
+          limit: options.limit,
+          page: options.page,
+        },
+      );
+    }
     return this.listPaged("/products", "products", summarizeProduct, {
       browseType: options.browseType ?? "all",
       limit: options.limit,
@@ -136,7 +150,35 @@ export class ZentaoDomain {
     };
   }
 
-  async listProjects(options: { browseType?: BrowseType; limit?: number; page?: number } = {}) {
+  async listProjects(
+    options: {
+      programId?: number;
+      productId?: number;
+      browseType?: BrowseType;
+      limit?: number;
+      page?: number;
+    } = {},
+  ) {
+    if (options.productId !== undefined) {
+      return this.listV1Paged(
+        `/products/${options.productId}/projects`,
+        "projects",
+        (item) => summarizeProject(item, this.webUrl),
+        { status: options.browseType ?? "all", limit: options.limit, page: options.page },
+      );
+    }
+    if (options.programId !== undefined) {
+      return this.listPaged(
+        `/programs/${options.programId}/projects`,
+        "projects",
+        (item) => summarizeProject(item, this.webUrl),
+        {
+          browseType: options.browseType ?? "all",
+          limit: options.limit,
+          page: options.page,
+        },
+      );
+    }
     return this.listPaged("/projects", "projects", (item) => summarizeProject(item, this.webUrl), {
       browseType: options.browseType ?? "all",
       limit: options.limit,
@@ -145,6 +187,21 @@ export class ZentaoDomain {
   }
 
   async getProject(id: number) {
+    try {
+      const body = await this.api.call<ApiEnvelope>("get.projects.id", {
+        pathParams: { projectID: id },
+      });
+      const project = unwrap(body, "project") ?? (isRecord(body) ? body : undefined);
+      if (project && (project.id !== undefined || project.name !== undefined)) {
+        return {
+          ...summarizeProject(project, this.webUrl),
+          desc: asString(project.desc),
+          source: "v2",
+        };
+      }
+    } catch {
+      // 当前官方 OpenAPI 有项目详情；实例不支持时继续走 v1 和列表回填。
+    }
     const fromV1 = await this.tryV1Entity(`/projects/${id}`);
     if (fromV1) {
       return {
@@ -158,17 +215,31 @@ export class ZentaoDomain {
       return {
         id,
         found: false,
-        note: "官方 v2 没有 GET /projects/{id}，v1 详情也不可用，项目列表中也没有该 ID。",
+        note: "v2 / v1 项目详情都不可用，项目列表中也没有该 ID。",
       };
     }
     return {
       ...summarizeProject(listed, this.webUrl),
       source: "v2-list",
-      note: "官方 v2 没有项目详情接口，结果来自项目列表字段。",
+      note: "v2 项目详情不可用，结果来自项目列表字段。",
     };
   }
 
-  async listExecutions(options: { status?: ExecutionStatus; limit?: number; page?: number } = {}) {
+  async listExecutions(
+    options: { projectId?: number; status?: ExecutionStatus; limit?: number; page?: number } = {},
+  ) {
+    if (options.projectId !== undefined) {
+      return this.listPaged(
+        `/projects/${options.projectId}/executions`,
+        "executions",
+        (item) => summarizeExecution(item, this.webUrl),
+        {
+          browseType: options.status ?? "undone",
+          limit: options.limit,
+          page: options.page,
+        },
+      );
+    }
     return this.listPaged(
       "/executions",
       "executions",
@@ -266,6 +337,24 @@ export class ZentaoDomain {
     );
   }
 
+  async listProductBugs(options: {
+    productId: number;
+    browseType?: string;
+    limit?: number;
+    page?: number;
+  }) {
+    return this.listPaged(
+      `/products/${options.productId}/bugs`,
+      "bugs",
+      (item) => summarizeBug(item, this.webUrl),
+      {
+        browseType: options.browseType ?? "all",
+        limit: options.limit,
+        page: options.page,
+      },
+    );
+  }
+
   async listProjectBugs(options: {
     projectId: number;
     browseType?: string;
@@ -273,6 +362,24 @@ export class ZentaoDomain {
     page?: number;
   }) {
     return this.listBugsByScope("projects", options.projectId, options);
+  }
+
+  async listTasks(options: {
+    executionId: number;
+    status?: string;
+    limit?: number;
+    page?: number;
+  }) {
+    return this.listPaged(
+      `/executions/${options.executionId}/tasks`,
+      "tasks",
+      (item) => summarizeTask(item, this.webUrl),
+      {
+        status: options.status ?? "all",
+        limit: options.limit,
+        page: options.page,
+      },
+    );
   }
 
   async listExecutionBugs(options: {
@@ -935,12 +1042,21 @@ export class ZentaoDomain {
     limit?: number;
     page?: number;
   }) {
-    return this.listV1Paged(
-      `/projects/${options.projectId}/meetings`,
-      "meetings",
-      (item) => summarizeMeeting(item, this.webUrl),
-      { status: options.status ?? "all", limit: options.limit, page: options.page },
-    );
+    try {
+      return await this.listPaged(
+        `/projects/${options.projectId}/meetings`,
+        "meetings",
+        (item) => summarizeMeeting(item, this.webUrl),
+        { browseType: options.status ?? "all", limit: options.limit, page: options.page },
+      );
+    } catch {
+      return this.listV1Paged(
+        `/projects/${options.projectId}/meetings`,
+        "meetings",
+        (item) => summarizeMeeting(item, this.webUrl),
+        { status: options.status ?? "all", limit: options.limit, page: options.page },
+      );
+    }
   }
 
   async getTodo(id: number) {
@@ -1227,7 +1343,7 @@ export class ZentaoDomain {
   }
 
   async renameFile(fileID: number, fileName: string) {
-    return this.api.call("files.rename", { body: { fileID, fileName } });
+    return this.api.call("files.rename", { pathParams: { fileID }, body: { fileName } });
   }
 
   async deleteFile(fileID: number) {

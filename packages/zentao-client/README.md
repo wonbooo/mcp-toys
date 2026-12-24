@@ -39,9 +39,9 @@ await client.uploadFile({
 - `files.upload`：`POST /files`，multipart
 - `files.get`：附件元数据
 - `files.read`：附件内容
-- `v1.*`：已确认可用的 REST v1 接口，例如问题、风险、套件、部门、会议列表、项目/执行 Bug、项目发布。调用时走 `/api.php/v1`。
+- `v1.*`：已确认可用的 REST v1 接口，例如问题、风险、套件、部门、会议列表、项目/执行 Bug、项目发布、产品项目。调用时走 `/api.php/v1`。
 
-`files.rename` 仍是 JSON 改名。`zentao_api_write` 不会发送 multipart。
+`files.rename` 走当前 OpenAPI 的 `PUT /files/{fileID}`。`zentao_api_write` 不会发送 multipart。
 
 ## 配置
 

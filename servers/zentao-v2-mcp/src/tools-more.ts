@@ -1370,6 +1370,132 @@ export function registerMoreTools(
   });
 
   server.registerTool(
+    "zentao_list_tasks",
+    {
+      title: "禅道执行任务列表",
+      description: "列出某个执行下的全部任务。",
+      inputSchema: {
+        executionId: requiredId,
+        status: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listTasks(args)),
+  );
+  server.registerTool(
+    "zentao_list_project_executions",
+    {
+      title: "禅道项目执行列表",
+      description: "列出某个项目下的执行。",
+      inputSchema: {
+        projectId: requiredId,
+        status: z.enum(["all", "undone", "wait", "doing"]).optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listExecutions(args)),
+  );
+  server.registerTool(
+    "zentao_list_program_products",
+    {
+      title: "禅道项目集产品列表",
+      description: "列出某个项目集下的产品。",
+      inputSchema: {
+        programId: requiredId,
+        browseType: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) =>
+      runTool(() =>
+        domain.listProducts({
+          programId: args.programId,
+          browseType: args.browseType as "all" | "noclosed" | "closed" | undefined,
+          limit: args.limit,
+          page: args.page,
+        }),
+      ),
+  );
+  server.registerTool(
+    "zentao_list_program_projects",
+    {
+      title: "禅道项目集项目列表",
+      description: "列出某个项目集下的项目。",
+      inputSchema: {
+        programId: requiredId,
+        browseType: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) =>
+      runTool(() =>
+        domain.listProjects({
+          programId: args.programId,
+          browseType: args.browseType as "all" | "noclosed" | "closed" | undefined,
+          limit: args.limit,
+          page: args.page,
+        }),
+      ),
+  );
+  server.registerTool(
+    "zentao_list_product_projects",
+    {
+      title: "禅道产品项目列表",
+      description: "通过 v1 /products/{id}/projects 列出产品下的项目。",
+      inputSchema: {
+        productId: requiredId,
+        browseType: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) =>
+      runTool(() =>
+        domain.listProjects({
+          productId: args.productId,
+          browseType: args.browseType as "all" | "noclosed" | "closed" | undefined,
+          limit: args.limit,
+          page: args.page,
+        }),
+      ),
+  );
+  server.registerTool(
+    "zentao_list_product_bugs",
+    {
+      title: "禅道产品 Bug 列表",
+      description: "列出某个产品下的 Bug。",
+      inputSchema: {
+        productId: requiredId,
+        browseType: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listProductBugs(args)),
+  );
+  server.registerTool(
+    "zentao_get_meeting",
+    {
+      title: "禅道会议详情",
+      description: "通过 v2 GET /meetings/{id} 读取会议。v1 没有会议详情入口。未在真实禅道验证。",
+      inputSchema: { id: requiredId },
+      annotations: read,
+    },
+    async (args) =>
+      runTool(() => domain.callEndpoint("get.meetings.id", { pathParams: { meetingID: args.id } })),
+  );
+
+  server.registerTool(
     "zentao_list_project_bugs",
     {
       title: "禅道项目 Bug 列表",
@@ -1440,7 +1566,7 @@ export function registerMoreTools(
     {
       title: "禅道会议列表",
       description:
-        "通过 v1 /projects/{id}/meetings 列出会议。官方 POST /meetings 实际调用 risk.create，详情入口也不存在，因此只提供列表。",
+        "列出项目会议。优先走 v2 /projects/{id}/meetings，失败时改走 v1。v1 POST /meetings 实际调用 risk.create，会议写入请用 v2 专用工具。",
       inputSchema: {
         projectId: requiredId,
         status: z.string().optional(),

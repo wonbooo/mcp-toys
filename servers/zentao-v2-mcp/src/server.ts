@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { CommentObjectType, ZentaoDomain } from "./client/domain.ts";
 import { runTool } from "./mcp-helpers.ts";
 import { registerMoreTools } from "./tools-more.ts";
+import { registerOpenApiTools } from "./tools-openapi.ts";
 import { assertWriteEnabled, dryRunOrExecute } from "./write.ts";
 
 export interface ServerOptions {
@@ -24,6 +25,7 @@ export function createServer(domain: ZentaoDomain, options: ServerOptions): McpS
   registerGenericTools(server, domain, options);
   registerWriteTools(server, domain, options);
   registerMoreTools(server, domain, options);
+  registerOpenApiTools(server, domain, options);
   registerResources(server, domain);
   registerPrompts(server);
   return server;
@@ -52,8 +54,10 @@ function registerCuratedTools(server: McpServer, domain: ZentaoDomain): void {
     "zentao_list_executions",
     {
       title: "禅道执行列表",
-      description: "分页列出执行（迭代/阶段）。默认只列未完成（undone）。",
+      description:
+        "分页列出执行（迭代/阶段）。提供 projectId 时列该项目下的执行。默认只列未完成（undone）。",
       inputSchema: {
+        projectId: optionalId,
         status: z.enum(["all", "undone", "wait", "doing"]).optional(),
         limit: limitSchema,
         page: pageSchema,
@@ -70,7 +74,10 @@ function registerCuratedTools(server: McpServer, domain: ZentaoDomain): void {
   );
   server.registerTool(
     "zentao_get_project",
-    idTool("禅道项目详情", "按项目 ID 获取详情。v2 无此接口时改走 v1，再不行就从列表回填并注明。"),
+    idTool(
+      "禅道项目详情",
+      "按项目 ID 获取详情。优先走 v2 GET /projects/{id}，失败时改走 v1，再不行就从列表回填并注明。",
+    ),
     async (args) => runTool(() => domain.getProject(args.id)),
   );
   server.registerTool(

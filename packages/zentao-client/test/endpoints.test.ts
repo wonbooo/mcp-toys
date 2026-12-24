@@ -25,11 +25,11 @@ function endpoint(id: EndpointId): EndpointSpec {
 
 describe("endpoint catalog", () => {
   test("covers every operation and has unique ids", () => {
-    expect(ENDPOINTS).toHaveLength(185);
-    expect(ENDPOINT_IDS).toHaveLength(185);
+    expect(ENDPOINTS).toHaveLength(441);
+    expect(ENDPOINT_IDS).toHaveLength(441);
     expect(new Set(ENDPOINT_IDS).size).toBe(ENDPOINT_IDS.length);
-    expect(READ_ENDPOINT_IDS).toHaveLength(82);
-    expect(WRITE_ENDPOINT_IDS).toHaveLength(103);
+    expect(READ_ENDPOINT_IDS).toHaveLength(205);
+    expect(WRITE_ENDPOINT_IDS).toHaveLength(236);
     expect(ENDPOINT_BY_ID["files.upload"]?.multipart).toBe(true);
     expect(
       ENDPOINT_BY_ID["tasks.start"]?.bodyFields.find((field) => field.name === "assignedTo")
@@ -76,6 +76,11 @@ describe("endpoint catalog", () => {
     expect(ENDPOINT_BY_ID["v1.executions.bugs"]?.path).toBe("/executions/{executionID}/bugs");
     expect(ENDPOINT_BY_ID["v1.projects.releases"]?.collectionKey).toBe("releases");
     expect(ENDPOINT_BY_ID["v1.projects.releases.create"]?.method).toBe("POST");
+    expect(ENDPOINT_BY_ID["v1.products.projects"]?.path).toBe("/products/{productID}/projects");
+    expect(ENDPOINT_BY_ID["get.projects.id"]?.path).toBe("/projects/{projectID}");
+    expect(ENDPOINT_BY_ID["files.rename"]?.method).toBe("PUT");
+    expect(ENDPOINT_BY_ID["post.meetings"]?.path).toBe("/meetings");
+    expect(ENDPOINT_BY_ID["get.doc.docs.id"]?.apiVersion).toBeUndefined();
   });
 });
 

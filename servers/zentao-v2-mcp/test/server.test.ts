@@ -319,10 +319,53 @@ const routes = new Map<string, Route>([
     "/projects/7/meetings",
     () =>
       Response.json({
+        status: "success",
         page: 1,
         total: 1,
         limit: 20,
         meetings: [{ id: 61, name: "迭代评审", status: "wait", project: 7 }],
+        pager: { recTotal: 1, recPerPage: 20, pageTotal: 1, pageID: 1 },
+      }),
+  ],
+  [
+    "/meetings/61",
+    () => Response.json({ status: "success", meeting: { id: 61, name: "迭代评审" } }),
+  ],
+  [
+    "/projects/7/executions",
+    () =>
+      Response.json({
+        status: "success",
+        executions: [{ id: "1", name: "一期", status: "doing", project: "7" }],
+        pager: { recTotal: 1, recPerPage: 20, pageTotal: 1, pageID: 1 },
+      }),
+  ],
+  [
+    "/programs/1/products",
+    () =>
+      Response.json({
+        status: "success",
+        products: [{ id: "10", name: "主产品", status: "normal" }],
+        pager: { recTotal: 1, recPerPage: 20, pageTotal: 1, pageID: 1 },
+      }),
+  ],
+  [
+    "/programs/1/projects",
+    () =>
+      Response.json({
+        status: "success",
+        projects: [{ id: "7", name: "项目", status: "doing" }],
+        pager: { recTotal: 1, recPerPage: 20, pageTotal: 1, pageID: 1 },
+      }),
+  ],
+  [
+    "/products/10/projects",
+    () =>
+      Response.json({
+        page: 1,
+        total: 1,
+        limit: 20,
+        projects: [{ id: 7, name: "项目", status: "doing" }],
       }),
   ],
   [
@@ -479,7 +522,7 @@ test("registers read-only tools and returns normalized data", async () => {
 
     const tools = await client.listTools();
     const names = tools.tools.map((tool) => tool.name);
-    expect(names).toHaveLength(200);
+    expect(names).toHaveLength(462);
     for (const name of [
       "zentao_api_read",
       "zentao_api_write",
@@ -552,13 +595,24 @@ test("registers read-only tools and returns normalized data", async () => {
       "zentao_list_execution_bugs",
       "zentao_list_project_releases",
       "zentao_create_project_release",
+      "zentao_list_tasks",
+      "zentao_list_project_executions",
+      "zentao_list_program_products",
+      "zentao_list_program_projects",
+      "zentao_list_product_projects",
+      "zentao_list_product_bugs",
+      "zentao_get_meeting",
+      "zentao_get_meetings_id",
+      "zentao_post_meetings",
+      "zentao_get_doc_docs_id",
+      "zentao_get_projects_id_members",
+      "zentao_post_products_id_close",
+      "zentao_get_my_tasks",
     ]) {
       expect(names).toContain(name);
     }
     expect(names).not.toContain("zentao_update_testsuite");
     expect(names).not.toContain("zentao_create_department");
-    expect(names).not.toContain("zentao_create_meeting");
-    expect(names).not.toContain("zentao_get_meeting");
 
     const whoami = JSON.parse(
       textOf(await client.callTool({ name: "zentao_whoami", arguments: {} })),
@@ -706,7 +760,7 @@ test("registers read-only tools and returns normalized data", async () => {
       textOf(await client.callTool({ name: "zentao_get_project", arguments: { id: 7 } })),
     ) as { name?: string; source?: string };
     expect(project.name).toBe("项目");
-    expect(project.source).toBe("v1");
+    expect(project.source).toBe("v2");
 
     const file = JSON.parse(
       textOf(await client.callTool({ name: "zentao_read_file", arguments: { id: 3 } })),
@@ -789,6 +843,31 @@ test("registers read-only tools and returns normalized data", async () => {
       ),
     ) as { items: Array<{ title?: string }> };
     expect(projectBugs.items[0]?.title).toBe("登录报错");
+
+    const executionTasks = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_list_tasks",
+          arguments: { executionId: 1, limit: 5 },
+        }),
+      ),
+    ) as { items: Array<{ title?: string }> };
+    expect(executionTasks.items[0]?.title).toBe("修复登录");
+
+    const productBugs = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_list_product_bugs",
+          arguments: { productId: 10, limit: 5 },
+        }),
+      ),
+    ) as { items: Array<{ title?: string }> };
+    expect(productBugs.items[0]?.title).toBe("登录报错");
+
+    const meeting = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_get_meeting", arguments: { id: 61 } })),
+    ) as { meeting?: { name?: string }; name?: string };
+    expect(meeting.meeting?.name ?? meeting.name).toBe("迭代评审");
 
     const executionBugs = JSON.parse(
       textOf(
@@ -1157,6 +1236,16 @@ test("gates writes behind ZENTAO_ENABLE_WRITE and confirm", async () => {
       ),
     ) as { id?: number };
     expect(createdRelease.id).toBe(71);
+
+    const meetingDryRun = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_post_meetings",
+          arguments: { body: { name: "评审会" } },
+        }),
+      ),
+    ) as { dryRun: boolean };
+    expect(meetingDryRun.dryRun).toBe(true);
   } finally {
     await client.close();
     await server.close();
