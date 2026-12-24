@@ -1122,6 +1122,269 @@ export function registerMoreTools(
     preview: (args) => ({ action: "todos.delete", id: args.id }),
     execute: (args) => domain.callV1("DELETE", `/todos/${args.id}`),
   });
+
+  server.registerTool(
+    "zentao_list_issues",
+    {
+      title: "禅道问题列表",
+      description: "通过 v1 列出问题。提供 projectId 时列项目问题，否则列当前账号问题。",
+      inputSchema: {
+        projectId: optionalId,
+        type: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listIssues(args)),
+  );
+  server.registerTool(
+    "zentao_get_issue",
+    {
+      title: "禅道问题详情",
+      description: "通过 v1 /issues/{id} 读取问题。",
+      inputSchema: { id: requiredId },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.getIssue(args.id)),
+  );
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_create_issue",
+    title: "创建问题",
+    schema: {
+      projectId: requiredId,
+      type: z.string(),
+      title: z.string(),
+      severity: z.union([z.string(), z.number()]),
+      pri: z.union([z.string(), z.number()]).optional(),
+      assignedTo: z.string().optional(),
+      deadline: z.string().optional(),
+      desc: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.projects.issues.create", title: args.title }),
+    execute: (args) =>
+      domain.callV1("POST", `/projects/${args.projectId}/issues`, {
+        type: args.type,
+        title: args.title,
+        severity: args.severity,
+        pri: args.pri,
+        assignedTo: args.assignedTo,
+        deadline: args.deadline,
+        desc: args.desc,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_update_issue",
+    title: "修改问题",
+    schema: {
+      id: requiredId,
+      type: z.string().optional(),
+      title: z.string().optional(),
+      severity: z.union([z.string(), z.number()]).optional(),
+      pri: z.union([z.string(), z.number()]).optional(),
+      assignedTo: z.string().optional(),
+      deadline: z.string().optional(),
+      desc: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.issues.update", id: args.id }),
+    execute: (args) =>
+      domain.callV1("PUT", `/issues/${args.id}`, {
+        type: args.type,
+        title: args.title,
+        severity: args.severity,
+        pri: args.pri,
+        assignedTo: args.assignedTo,
+        deadline: args.deadline,
+        desc: args.desc,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_delete_issue",
+    title: "删除问题",
+    schema: { id: requiredId, confirm: confirmSchema },
+    preview: (args) => ({ action: "v1.issues.delete", id: args.id }),
+    execute: (args) => domain.callV1("DELETE", `/issues/${args.id}`),
+  });
+
+  server.registerTool(
+    "zentao_list_risks",
+    {
+      title: "禅道风险列表",
+      description: "通过 v1 列出风险。提供 projectId 时列项目风险，否则列当前账号风险。",
+      inputSchema: {
+        projectId: optionalId,
+        type: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listRisks(args)),
+  );
+  server.registerTool(
+    "zentao_get_risk",
+    {
+      title: "禅道风险详情",
+      description: "通过 v1 /risks/{id} 读取风险。",
+      inputSchema: { id: requiredId },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.getRisk(args.id)),
+  );
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_create_risk",
+    title: "创建风险",
+    schema: {
+      projectId: requiredId,
+      name: z.string(),
+      source: z.string().optional(),
+      category: z.string().optional(),
+      strategy: z.string().optional(),
+      assignedTo: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.projects.risks.create", name: args.name }),
+    execute: (args) =>
+      domain.callV1("POST", `/projects/${args.projectId}/risks`, {
+        name: args.name,
+        source: args.source,
+        category: args.category,
+        strategy: args.strategy,
+        assignedTo: args.assignedTo,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_update_risk",
+    title: "修改风险",
+    schema: {
+      id: requiredId,
+      name: z.string().optional(),
+      source: z.string().optional(),
+      category: z.string().optional(),
+      strategy: z.string().optional(),
+      status: z.string().optional(),
+      assignedTo: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.risks.update", id: args.id }),
+    execute: (args) =>
+      domain.callV1("PUT", `/risks/${args.id}`, {
+        name: args.name,
+        source: args.source,
+        category: args.category,
+        strategy: args.strategy,
+        status: args.status,
+        assignedTo: args.assignedTo,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_delete_risk",
+    title: "删除风险",
+    schema: { id: requiredId, confirm: confirmSchema },
+    preview: (args) => ({ action: "v1.risks.delete", id: args.id }),
+    execute: (args) => domain.callV1("DELETE", `/risks/${args.id}`),
+  });
+
+  server.registerTool(
+    "zentao_list_testsuites",
+    {
+      title: "禅道套件列表",
+      description: "通过 v1 /products/{id}/testsuites 列出套件。官方没有套件修改接口。",
+      inputSchema: { productId: requiredId, limit: limitSchema, page: pageSchema },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listTestsuites(args)),
+  );
+  server.registerTool(
+    "zentao_get_testsuite",
+    {
+      title: "禅道套件详情",
+      description: "通过 v1 /testsuites/{id} 读取套件。",
+      inputSchema: { id: requiredId },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.getTestsuite(args.id)),
+  );
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_create_testsuite",
+    title: "创建套件",
+    schema: {
+      productId: requiredId,
+      name: z.string(),
+      type: z.string().optional(),
+      desc: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.products.testsuites.create", name: args.name }),
+    execute: (args) =>
+      domain.callV1("POST", `/products/${args.productId}/testsuites`, {
+        name: args.name,
+        type: args.type,
+        desc: args.desc,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_delete_testsuite",
+    title: "删除套件",
+    schema: { id: requiredId, confirm: confirmSchema },
+    preview: (args) => ({ action: "v1.testsuites.delete", id: args.id }),
+    execute: (args) => domain.callV1("DELETE", `/testsuites/${args.id}`),
+  });
+
+  server.registerTool(
+    "zentao_get_department",
+    {
+      title: "禅道部门详情",
+      description: "通过 v1 /departments/{id} 读取部门。官方没有部门创建接口。",
+      inputSchema: { id: requiredId },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.getDepartment(args.id)),
+  );
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_update_department",
+    title: "修改部门",
+    schema: {
+      id: requiredId,
+      name: z.string(),
+      parent: optionalId,
+      manager: z.string().optional(),
+      confirm: confirmSchema,
+    },
+    preview: (args) => ({ action: "v1.departments.update", id: args.id }),
+    execute: (args) =>
+      domain.callV1("PUT", `/departments/${args.id}`, {
+        name: args.name,
+        parent: args.parent,
+        manager: args.manager,
+      }),
+  });
+  registerNamedWrite(server, domain, options, {
+    name: "zentao_delete_department",
+    title: "删除部门",
+    schema: { id: requiredId, confirm: confirmSchema },
+    preview: (args) => ({ action: "v1.departments.delete", id: args.id }),
+    execute: (args) => domain.callV1("DELETE", `/departments/${args.id}`),
+  });
+
+  server.registerTool(
+    "zentao_list_meetings",
+    {
+      title: "禅道会议列表",
+      description:
+        "通过 v1 /projects/{id}/meetings 列出会议。官方 POST /meetings 实际调用 risk.create，详情入口也不存在，因此只提供列表。",
+      inputSchema: {
+        projectId: requiredId,
+        status: z.string().optional(),
+        limit: limitSchema,
+        page: pageSchema,
+      },
+      annotations: read,
+    },
+    async (args) => runTool(() => domain.listMeetings(args)),
+  );
 }
 
 function registerNamedWrite<T extends z.ZodRawShape>(

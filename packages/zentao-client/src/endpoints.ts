@@ -3,6 +3,7 @@ import {
   ENDPOINTS as GENERATED_ENDPOINTS,
   type EndpointSpec as GeneratedEndpointSpec,
 } from "./endpoints.generated.ts";
+import { V1_ENDPOINTS } from "./endpoints.v1.ts";
 import type { HttpMethod } from "./http.ts";
 
 export type { EndpointBodyField, EndpointQueryParam };
@@ -75,6 +76,7 @@ export interface EndpointSpec {
   collectionKey?: string;
   multipart?: boolean;
   binary?: boolean;
+  apiVersion?: "v1" | "v2";
 }
 
 function withPagination(endpoint: GeneratedEndpointSpec): EndpointSpec {
@@ -99,6 +101,7 @@ function withFieldFixes(endpoint: EndpointSpec): EndpointSpec {
 export const ENDPOINTS: readonly EndpointSpec[] = [
   ...GENERATED_ENDPOINTS.map((endpoint) => withFieldFixes(withPagination(endpoint))),
   ...EXTRA_ENDPOINTS,
+  ...V1_ENDPOINTS,
 ].sort((a, b) => a.tag.localeCompare(b.tag) || a.id.localeCompare(b.id));
 
 export const ENDPOINT_IDS = ENDPOINTS.map((endpoint) => endpoint.id);

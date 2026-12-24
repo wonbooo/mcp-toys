@@ -40,15 +40,18 @@ export class ZentaoClient extends HttpApi {
       });
     }
     const path = resolvePath(endpoint, options.pathParams);
+    const apiVersion = endpoint.apiVersion === "v1" ? "v1" : undefined;
     if (endpoint.binary) {
       return this.request<T>(endpoint.method, path, {
         query: options.query,
         responseType: "binary",
+        apiVersion,
       });
     }
     return this.request<T>(endpoint.method, path, {
       query: options.query,
       body: options.body,
+      apiVersion,
     });
   }
 
@@ -64,12 +67,55 @@ export class ZentaoClient extends HttpApi {
       throw new ZentaoError(`端点 ${id} 没有可翻页的集合字段`, { kind: "config" });
     }
     const path = resolvePath(endpoint, options.pathParams);
+    if (endpoint.apiVersion === "v1") {
+      return this.getAllV1<T>(path, endpoint.collectionKey, options);
+    }
     return this.getAll<T>(path, endpoint.collectionKey, {
       query: options.query,
       pageSize: options.pageSize,
       maxPages: options.maxPages,
       maxItems: options.maxItems,
     });
+  }
+
+  private async getAllV1<T extends Raw>(
+    path: string,
+    key: string,
+    options: CallAllOptions,
+  ): Promise<PagedResult<T>> {
+    const pageSize = Math.min(Math.max(options.pageSize ?? 100, 1), 1000);
+    const maxPages = Math.max(options.maxPages ?? 50, 1);
+    const maxItems = Math.max(options.maxItems ?? 5000, 1);
+    const items: T[] = [];
+    let total: number | undefined;
+    let truncated = false;
+    let pages = 0;
+
+    for (let page = 1; page <= maxPages; page += 1) {
+      const body = await this.callV1<Record<string, unknown>>("GET", path, {
+        query: { ...options.query, page, limit: pageSize } as Record<string, QueryValue>,
+      });
+      pages = page;
+      const batch = body[key];
+      if (!Array.isArray(batch)) {
+        throw new ZentaoError(`接口响应缺少数组字段 "${key}"`, { kind: "api", detail: body });
+      }
+      for (const item of batch) {
+        items.push(item as T);
+        if (items.length >= maxItems) {
+          truncated = true;
+          break;
+        }
+      }
+      const recTotal = typeof body.total === "number" ? body.total : undefined;
+      if (recTotal !== undefined) total = recTotal;
+      if (truncated) break;
+      if (total !== undefined && items.length >= total) break;
+      if (batch.length < pageSize) break;
+    }
+
+    if (total !== undefined && items.length < total && pages >= maxPages) truncated = true;
+    return { items, total: total ?? items.length, truncated, pages };
   }
 
   async callV1<T = unknown>(

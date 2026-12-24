@@ -19,7 +19,11 @@ export type EntityKind =
   | "requirement"
   | "feedback"
   | "ticket"
-  | "doc";
+  | "doc"
+  | "issue"
+  | "risk"
+  | "testsuite"
+  | "meeting";
 
 export function summarizeProduct(raw: Raw) {
   return {
@@ -300,6 +304,68 @@ export function summarizeSystem(raw: Raw) {
     product: idOf(raw.product),
     integrated: raw.integrated,
     desc: asString(raw.desc),
+  };
+}
+
+export function summarizeIssue(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    title: asString(raw.title),
+    type: asString(raw.type),
+    status: asString(raw.status),
+    severity: asString(raw.severity) ?? asNumber(raw.severity),
+    pri: asString(raw.pri) ?? asNumber(raw.pri),
+    assignedTo: accountOf(raw.assignedTo),
+    project: idOf(raw.project),
+    url: entityUrl(webUrl, "issue", id),
+  };
+}
+
+export function summarizeRisk(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    name: asString(raw.name),
+    status: asString(raw.status),
+    category: asString(raw.category),
+    pri: asString(raw.pri),
+    assignedTo: accountOf(raw.assignedTo),
+    project: idOf(raw.project),
+    url: entityUrl(webUrl, "risk", id),
+  };
+}
+
+export function summarizeTestsuite(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    name: asString(raw.name),
+    type: asString(raw.type),
+    product: idOf(raw.product),
+    desc: asString(raw.desc),
+    url: entityUrl(webUrl, "testsuite", id),
+  };
+}
+
+export function summarizeMeeting(raw: Raw, webUrl?: string) {
+  const id = idOf(raw.id);
+  return {
+    id,
+    name: asString(raw.name) ?? asString(raw.title),
+    status: asString(raw.status),
+    project: idOf(raw.project),
+    begin: asString(raw.begin) ?? asString(raw.date),
+    url: entityUrl(webUrl, "meeting", id),
+  };
+}
+
+export function summarizeDepartment(raw: Raw) {
+  return {
+    id: idOf(raw.id),
+    name: asString(raw.name),
+    parent: idOf(raw.parent),
+    manager: accountOf(raw.manager),
   };
 }
 

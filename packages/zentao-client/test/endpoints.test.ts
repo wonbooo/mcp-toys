@@ -25,11 +25,11 @@ function endpoint(id: EndpointId): EndpointSpec {
 
 describe("endpoint catalog", () => {
   test("covers every operation and has unique ids", () => {
-    expect(ENDPOINTS).toHaveLength(122);
-    expect(ENDPOINT_IDS).toHaveLength(122);
+    expect(ENDPOINTS).toHaveLength(145);
+    expect(ENDPOINT_IDS).toHaveLength(145);
     expect(new Set(ENDPOINT_IDS).size).toBe(ENDPOINT_IDS.length);
-    expect(READ_ENDPOINT_IDS).toHaveLength(45);
-    expect(WRITE_ENDPOINT_IDS).toHaveLength(77);
+    expect(READ_ENDPOINT_IDS).toHaveLength(58);
+    expect(WRITE_ENDPOINT_IDS).toHaveLength(87);
     expect(ENDPOINT_BY_ID["files.upload"]?.multipart).toBe(true);
     expect(
       ENDPOINT_BY_ID["tasks.start"]?.bodyFields.find((field) => field.name === "assignedTo")
@@ -65,6 +65,10 @@ describe("endpoint catalog", () => {
     expect(endpoint("executions.tasks").collectionKey).toBe("tasks");
     expect(endpoint("products.systems").collectionKey).toBe("systems");
     expect(endpoint("products.get").collectionKey).toBeUndefined();
+    expect(endpoint("v1.issues.get").apiVersion).toBe("v1");
+    expect(ENDPOINT_BY_ID["v1.meetings.create"]).toBeUndefined();
+    expect(ENDPOINT_BY_ID["v1.testsuites.update"]).toBeUndefined();
+    expect(ENDPOINT_BY_ID["v1.departments.create"]).toBeUndefined();
   });
 });
 
@@ -132,6 +136,33 @@ describe("ZentaoClient", () => {
       });
       expect(result.items.map((item) => item.id)).toEqual([1, 2, 3]);
       expect(result.truncated).toBe(false);
+    } finally {
+      mock.server.stop(true);
+    }
+  });
+
+  test("calls confirmed v1 endpoints through the catalog", async () => {
+    const captured = { path: "", method: "" };
+    const routes = new Map<string, Route>([
+      [
+        "/issues/31",
+        (_url, request) => {
+          captured.path = "/issues/31";
+          captured.method = request.method;
+          return Response.json({ id: 31, title: "接口超时" });
+        },
+      ],
+    ]);
+    const mock = startMock(routes);
+
+    try {
+      const client = new ZentaoClient(config(mock.baseUrl));
+      const body = await client.call<{ id: number; title: string }>("v1.issues.get", {
+        pathParams: { issueID: 31 },
+      });
+      expect(body.title).toBe("接口超时");
+      expect(captured.method).toBe("GET");
+      expect(captured.path).toBe("/issues/31");
     } finally {
       mock.server.stop(true);
     }

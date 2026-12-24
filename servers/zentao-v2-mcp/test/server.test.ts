@@ -251,6 +251,76 @@ const routes = new Map<string, Route>([
     },
   ],
   ["/tasks/5/estimate", () => Response.json({ effort: [{ id: 1, consumed: 2, work: "修登录" }] })],
+  [
+    "/projects/7/issues",
+    (_url, request) => {
+      if (request.method === "POST") {
+        writeCalls += 1;
+        return Response.json({ id: 31, title: "接口超时", type: "bug", severity: 3 });
+      }
+      return Response.json({
+        page: 1,
+        total: 1,
+        limit: 20,
+        issues: [{ id: 31, title: "接口超时", type: "bug", status: "active", assignedTo: "me" }],
+      });
+    },
+  ],
+  [
+    "/issues/31",
+    (_url, request) => {
+      if (request.method === "PUT" || request.method === "DELETE") {
+        writeCalls += 1;
+        return Response.json({ id: 31, title: "接口超时", status: "success" });
+      }
+      return Response.json({
+        id: 31,
+        title: "接口超时",
+        type: "bug",
+        status: "active",
+        desc: "登录接口超时",
+      });
+    },
+  ],
+  [
+    "/projects/7/risks",
+    () =>
+      Response.json({
+        page: 1,
+        total: 1,
+        limit: 20,
+        risks: [{ id: 41, name: "进度延误", status: "active", assignedTo: "me" }],
+      }),
+  ],
+  [
+    "/risks/41",
+    () => Response.json({ id: 41, name: "进度延误", status: "active", prevention: "加人" }),
+  ],
+  [
+    "/products/10/testsuites",
+    () =>
+      Response.json({
+        page: 1,
+        total: 1,
+        limit: 20,
+        testsuites: [{ id: 51, name: "登录套件", type: "public", product: 10 }],
+      }),
+  ],
+  [
+    "/testsuites/51",
+    () => Response.json({ id: 51, name: "登录套件", type: "public", testcases: [] }),
+  ],
+  ["/departments/2", () => Response.json({ id: 2, name: "研发", parent: 0, manager: "me" })],
+  [
+    "/projects/7/meetings",
+    () =>
+      Response.json({
+        page: 1,
+        total: 1,
+        limit: 20,
+        meetings: [{ id: 61, name: "迭代评审", status: "wait", project: 7 }],
+      }),
+  ],
 ]);
 
 test("registers read-only tools and returns normalized data", async () => {
@@ -274,7 +344,7 @@ test("registers read-only tools and returns normalized data", async () => {
 
     const tools = await client.listTools();
     const names = tools.tools.map((tool) => tool.name);
-    expect(names).toHaveLength(140);
+    expect(names).toHaveLength(158);
     for (const name of [
       "zentao_api_read",
       "zentao_api_write",
@@ -324,9 +394,20 @@ test("registers read-only tools and returns normalized data", async () => {
       "zentao_delete_task",
       "zentao_delete_bug",
       "zentao_delete_todo",
+      "zentao_list_issues",
+      "zentao_get_issue",
+      "zentao_create_issue",
+      "zentao_list_risks",
+      "zentao_list_testsuites",
+      "zentao_get_department",
+      "zentao_list_meetings",
     ]) {
       expect(names).toContain(name);
     }
+    expect(names).not.toContain("zentao_update_testsuite");
+    expect(names).not.toContain("zentao_create_department");
+    expect(names).not.toContain("zentao_create_meeting");
+    expect(names).not.toContain("zentao_get_meeting");
 
     const whoami = JSON.parse(
       textOf(await client.callTool({ name: "zentao_whoami", arguments: {} })),
@@ -486,6 +567,67 @@ test("registers read-only tools and returns normalized data", async () => {
       textOf(await client.callTool({ name: "zentao_list_programs", arguments: { limit: 5 } })),
     ) as { items: Array<{ name?: string }> };
     expect(programs.items[0]?.name).toBe("项目集A");
+
+    const issues = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_list_issues",
+          arguments: { projectId: 7, limit: 5 },
+        }),
+      ),
+    ) as { items: Array<{ title?: string }>; source?: string };
+    expect(issues.source).toBe("v1");
+    expect(issues.items[0]?.title).toBe("接口超时");
+
+    const issue = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_get_issue", arguments: { id: 31 } })),
+    ) as { title?: string; desc?: string };
+    expect(issue.desc).toBe("登录接口超时");
+
+    const v1Read = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_api_read",
+          arguments: { endpoint: "v1.issues.get", pathParams: { issueID: 31 } },
+        }),
+      ),
+    ) as { data: { title?: string } };
+    expect(v1Read.data.title).toBe("接口超时");
+
+    const risks = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_list_risks",
+          arguments: { projectId: 7, limit: 5 },
+        }),
+      ),
+    ) as { items: Array<{ name?: string }> };
+    expect(risks.items[0]?.name).toBe("进度延误");
+
+    const suites = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_list_testsuites",
+          arguments: { productId: 10, limit: 5 },
+        }),
+      ),
+    ) as { items: Array<{ name?: string }> };
+    expect(suites.items[0]?.name).toBe("登录套件");
+
+    const department = JSON.parse(
+      textOf(await client.callTool({ name: "zentao_get_department", arguments: { id: 2 } })),
+    ) as { name?: string };
+    expect(department.name).toBe("研发");
+
+    const meetings = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_list_meetings",
+          arguments: { projectId: 7, limit: 5 },
+        }),
+      ),
+    ) as { items: Array<{ name?: string }> };
+    expect(meetings.items[0]?.name).toBe("迭代评审");
 
     const docs = JSON.parse(
       textOf(await client.callTool({ name: "zentao_list_docs", arguments: { libId: 2 } })),
@@ -705,6 +847,47 @@ test("gates writes behind ZENTAO_ENABLE_WRITE and confirm", async () => {
     ) as { status?: string };
     expect(deletedTodo.status).toBe("success");
     expect(deleteCalls).toBe(2);
+
+    const issueDryRun = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_create_issue",
+          arguments: { projectId: 7, type: "bug", title: "接口超时", severity: 3 },
+        }),
+      ),
+    ) as { dryRun: boolean };
+    expect(issueDryRun.dryRun).toBe(true);
+
+    const createdIssue = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_create_issue",
+          arguments: {
+            projectId: 7,
+            type: "bug",
+            title: "接口超时",
+            severity: 3,
+            confirm: true,
+          },
+        }),
+      ),
+    ) as { id?: number };
+    expect(createdIssue.id).toBe(31);
+
+    const v1Write = JSON.parse(
+      textOf(
+        await client.callTool({
+          name: "zentao_api_write",
+          arguments: {
+            endpoint: "v1.issues.update",
+            pathParams: { issueID: 31 },
+            body: { title: "接口超时" },
+            confirm: true,
+          },
+        }),
+      ),
+    ) as { data: { id?: number } };
+    expect(v1Write.data.id).toBe(31);
   } finally {
     await client.close();
     await server.close();

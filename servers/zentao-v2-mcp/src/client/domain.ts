@@ -26,20 +26,25 @@ import {
   detailTask,
   summarizeBug,
   summarizeBuild,
+  summarizeDepartment,
   summarizeDoc,
   summarizeEpic,
   summarizeExecution,
   summarizeFeedback,
+  summarizeIssue,
+  summarizeMeeting,
   summarizePlan,
   summarizeProduct,
   summarizeProgram,
   summarizeProject,
   summarizeRelease,
   summarizeRequirement,
+  summarizeRisk,
   summarizeStory,
   summarizeSystem,
   summarizeTask,
   summarizeTestcase,
+  summarizeTestsuite,
   summarizeTesttask,
   summarizeTicket,
   summarizeTodo,
@@ -793,6 +798,96 @@ export class ZentaoDomain {
     return { items: items.filter(isRecord), total: items.length, source: "v1" };
   }
 
+  async getDepartment(id: number) {
+    const body = await this.api.callV1<unknown>("GET", `/departments/${id}`);
+    if (!isRecord(body)) throw missing("部门", id);
+    return { ...summarizeDepartment(body), source: "v1" };
+  }
+
+  async listIssues(options: { projectId?: number; type?: string; limit?: number; page?: number }) {
+    return this.listV1Paged(
+      options.projectId === undefined ? "/issues" : `/projects/${options.projectId}/issues`,
+      "issues",
+      (item) => summarizeIssue(item, this.webUrl),
+      {
+        type: options.type ?? (options.projectId === undefined ? "assignedTo" : "all"),
+        limit: options.limit,
+        page: options.page,
+      },
+    );
+  }
+
+  async getIssue(id: number) {
+    const body = await this.api.callV1<unknown>("GET", `/issues/${id}`);
+    if (!isRecord(body)) throw missing("问题", id);
+    const issue = isRecord(body.issue) ? body.issue : body;
+    return {
+      ...summarizeIssue(issue, this.webUrl),
+      desc: asString(issue.desc),
+      deadline: asString(issue.deadline),
+      source: "v1",
+    };
+  }
+
+  async listRisks(options: { projectId?: number; type?: string; limit?: number; page?: number }) {
+    return this.listV1Paged(
+      options.projectId === undefined ? "/risks" : `/projects/${options.projectId}/risks`,
+      "risks",
+      (item) => summarizeRisk(item, this.webUrl),
+      {
+        type: options.type ?? (options.projectId === undefined ? "assignedTo" : "all"),
+        limit: options.limit,
+        page: options.page,
+      },
+    );
+  }
+
+  async getRisk(id: number) {
+    const body = await this.api.callV1<unknown>("GET", `/risks/${id}`);
+    if (!isRecord(body)) throw missing("风险", id);
+    const risk = isRecord(body.risk) ? body.risk : body;
+    return {
+      ...summarizeRisk(risk, this.webUrl),
+      source: "v1",
+      prevention: asString(risk.prevention),
+      remedy: asString(risk.remedy),
+      resolution: asString(risk.resolution),
+    };
+  }
+
+  async listTestsuites(options: { productId: number; limit?: number; page?: number }) {
+    return this.listV1Paged(
+      `/products/${options.productId}/testsuites`,
+      "testsuites",
+      (item) => summarizeTestsuite(item, this.webUrl),
+      { limit: options.limit, page: options.page },
+    );
+  }
+
+  async getTestsuite(id: number) {
+    const body = await this.api.callV1<unknown>("GET", `/testsuites/${id}`);
+    if (!isRecord(body)) throw missing("套件", id);
+    return {
+      ...summarizeTestsuite(body, this.webUrl),
+      testcases: asArray(body.testcases).filter(isRecord),
+      source: "v1",
+    };
+  }
+
+  async listMeetings(options: {
+    projectId: number;
+    status?: string;
+    limit?: number;
+    page?: number;
+  }) {
+    return this.listV1Paged(
+      `/projects/${options.projectId}/meetings`,
+      "meetings",
+      (item) => summarizeMeeting(item, this.webUrl),
+      { status: options.status ?? "all", limit: options.limit, page: options.page },
+    );
+  }
+
   async listModules(options: { id: number; type: string }) {
     const body = await this.api.callV1<ApiEnvelope>("GET", "/modules", {
       query: { id: options.id, type: options.type },
@@ -1245,6 +1340,34 @@ export class ZentaoDomain {
       ),
       scannedProducts: products.length,
       scanLimit: { maxPages: SCAN_MAX_PAGES, maxItemsPerProduct: SCAN_MAX_ITEMS },
+    };
+  }
+
+  private async listV1Paged<T>(
+    path: string,
+    key: string,
+    summarize: (item: Raw) => T,
+    options: Record<string, string | number | undefined> & { limit?: number; page?: number },
+  ) {
+    const limit = clamp(options.limit ?? 20, 1, 200);
+    const page = Math.max(options.page ?? 1, 1);
+    const query: Record<string, string | number> = { limit, page };
+    for (const [name, value] of Object.entries(options)) {
+      if (name === "limit" || name === "page" || value === undefined) continue;
+      query[name] = value;
+    }
+    const body = await this.api.callV1<ApiEnvelope>("GET", path, { query });
+    const items = asArray(isRecord(body) ? body[key] : undefined)
+      .filter(isRecord)
+      .map(summarize);
+    const total = asNumber(isRecord(body) ? body.total : undefined) ?? items.length;
+    return {
+      items,
+      page,
+      pageSize: limit,
+      total,
+      hasNext: page * limit < total,
+      source: "v1",
     };
   }
 

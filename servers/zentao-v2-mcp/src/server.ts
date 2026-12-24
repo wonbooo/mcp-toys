@@ -389,7 +389,7 @@ function registerGenericTools(
     "zentao_list_endpoints",
     {
       title: "禅道 API 端点目录",
-      description: `列出可调用的禅道 v2 API 端点（共 ${ENDPOINTS.length} 个）。用 tag/keyword 过滤；调用前先用它确认端点 ID、路径参数和请求体字段。`,
+      description: `列出可调用的禅道 API 端点（共 ${ENDPOINTS.length} 个，含已确认可用的 v1 接口）。用 tag/keyword 过滤；调用前先用它确认端点 ID、路径参数和请求体字段。`,
       inputSchema: {
         tag: z.string().optional(),
         keyword: z.string().optional(),
@@ -432,6 +432,7 @@ function registerGenericTools(
             summary: endpoint.summary,
             pathParams: endpoint.pathParams,
             collectionKey: endpoint.collectionKey,
+            apiVersion: endpoint.apiVersion ?? "v2",
             queryParams: args.includeSchema
               ? endpoint.queryParams
               : endpoint.queryParams.map((param) => param.name),
@@ -448,7 +449,7 @@ function registerGenericTools(
     {
       title: "调用禅道只读 API",
       description:
-        "调用任意 GET 端点。先用 zentao_list_endpoints 查端点 ID、路径参数和查询参数；allPages=true 时自动翻页取全列表。",
+        "调用任意 GET 端点，包括目录中的 v1 接口。先用 zentao_list_endpoints 查端点 ID、路径参数和查询参数；allPages=true 时自动翻页取全列表。",
       inputSchema: {
         endpoint: endpointSchema,
         pathParams: pathParamsSchema,
@@ -493,7 +494,7 @@ function registerGenericTools(
     {
       title: "调用禅道写 API",
       description:
-        "调用任意 POST/PUT/DELETE 端点。需要 ZENTAO_ENABLE_WRITE=1；confirm 不为 true 时只返回 dry-run 预览。",
+        "调用任意 POST/PUT/DELETE 端点，包括目录中的 v1 接口。需要 ZENTAO_ENABLE_WRITE=1；confirm 不为 true 时只返回 dry-run 预览。",
       inputSchema: {
         endpoint: endpointSchema,
         pathParams: pathParamsSchema,
