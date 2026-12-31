@@ -13,12 +13,14 @@
 - **Linux（Ubuntu / Debian）**：`libwebkit2gtk-4.1-dev`、`build-essential`、`curl`、`wget`、`file`、`libxdo-dev`、`libssl-dev`、`libayatana-appindicator3-dev`、`librsvg2-dev`、`patchelf`
 
 ```bash
-cd apps/deskling
-bun install
-bunx tauri dev
+bun install --frozen-lockfile
+bun run --cwd apps/deskling prepare:desktop
+bun run --cwd apps/deskling tauri dev
 ```
 
-首次编译需要几分钟。窗口默认落在右下角，不进任务栏；托盘图标右键有显示/隐藏/退出。语音输入需要麦克风。开发版首次启动也会下载宠物素材和运行时到应用数据目录，和安装版一致；macOS 还会在本机把动画转成 HEVC（不额外下载）。
+在仓库根目录执行上述命令。`bun run --cwd apps/deskling test:native` 可准备好依赖并运行原生库测试。
+
+首次编译需要几分钟。窗口默认落在右下角，不进任务栏；托盘图标右键有显示/隐藏/退出。语音输入需要麦克风。开发版首次启动可按需下载宠物素材和运行时到应用数据目录，和安装版一致；macOS 还会在本机把动画转成 HEVC（不额外下载）。
 
 Linux 会话如果是 Wayland 且存在 XWayland（`DISPLAY` 非空），应用会自动用 `GDK_BACKEND=x11` 启动，否则退化为原生 Wayland：宠物还能点，但透明区域会挡住鼠标，拖拽甩抛/漫游也不可靠。
 
@@ -35,7 +37,7 @@ bun run installer
 - **macOS**：`src-tauri/target/release/bundle/macos/Deskling.app` 和 `bundle/dmg/*.dmg`
 - **Linux**：`src-tauri/target/release/bundle/deb/*.deb` 和 `bundle/appimage/*.AppImage`
 
-安装包只包含应用、voice / 素材管线，以及 macOS 的 HEVC 编码器，**不内置宠物素材、FreeLLMAPI 路由器和 Node/Bun/ffmpeg**。组件由应用**首次启动**时在引导窗口里下载：
+安装包只包含应用、voice / 素材管线，以及 macOS 的 HEVC 编码器，**不内置宠物素材、FreeLLMAPI 路由器和 Node/Bun/ffmpeg**。组件由应用按需在引导窗口里下载：
 
 - 宠物素材包：从 GitHub Releases 读取 `manifest.json`，校验 sha256 后解压到应用数据目录的 `pets/lulu`
 - macOS 透明动画：WKWebView 不支持 VP9-alpha WebM（透明区域会变黑），首启会用随包的 Swift 编码器（AVFoundation）把 `pets/lulu/anim/*.webm` 转成 `pets/lulu/anim-mac/*.mov`（HEVC-with-Alpha）；转换在本机完成，不需要额外下载
@@ -82,15 +84,15 @@ bun scripts/publish-assets.mjs 1.0.0
 - **交互**：左键点击回应；拖拽弹簧跟手，松手甩出，重力/反弹/摩擦/落地挤压；**双击后拖拽进入弹弓**，拉距决定力度、方向与拉向相反；飞行中再点中（接到）按速度与体型计分，弹出 `+N` 与速度/大小信息卡并爆一圈粒子，计分的那次不再播普通点击；右键菜单含动作子菜单（显示名可在 `pet.jsonc` 的 `animations.labels` 配，`menu.actions=false` 可隐藏，睡觉入口仍保留）；点击可播合成短音效。
 - **工作状态联动**：聊天发送/工具调用/完成/出错时按宠物包 `animations.workStatus` 的六档索引播放思考、忙碌、整理、等待、成功、出错动画。
 - **多宠物互撞**：每只窗口每 50ms 上报身体包围盒和速度到 Rust `PetRegistry`，各窗口读取快照做 AABB 碰撞，沿最小穿透轴弹开并推开窗口；可在设置里开振动。
-- **本地控制接口**：启动时在 `127.0.0.1:17340` 提供 `/state`、`/say`、`/anim`、`/throw`、`/position`、`/sleep`、`/wake`，只监听本机；见 [`API.md`](API.md)。
+- **本地控制接口** 默认关闭。按 [API 指南](API.md) 设置 `DESKLING_CONTROL_TOKEN` 并重启后，可在 `127.0.0.1:17340` 发送命令、查询回执。
 - **手机传感器**：支持 DeviceOrientation/DeviceMotion 的浏览器里可开倾斜重力、摇一摇抛出、落地/碰撞振动；iOS 首次点宠物授权。桌面 Tauri 上不触发。
 - **系统通知**：窗口失焦时，聊天完成与待办提醒走系统通知（Tauri notification 插件），设置里可关。
 - **睡觉 / 梦话**：菜单里睡下/叫醒；多套睡姿随机或从「睡姿」子菜单指定；睡着后按间隔冒一句梦话。
 - **漫游**：空闲 90–240 秒（可设置）在当前屏幕工作区内横向走两步；拖拽、开面板、睡觉时自动停下；菜单「走两步」可立即触发。
 - **AI 聊天**：右键「对话」或按 T；OpenAI 兼容流式接口，可中止、朗读、发多图；默认走内置 FreeLLMAPI（Key 自动读取），也可以换 DeepSeek/OpenAI/本地服务；Key 存系统凭据管理器。
-- **AI 聊天增强**：完整记录窗口（`760×720`，单条删除/按轮清理/清空）；token 用量（服务端有 usage 用真实值，否则按字数估算并标 ≈）；后续轮次可带历史图片；内置 6 张原创 SVG 表情包；AI 碎碎念；8 个本地工具（时间、天气、行情、系统资源、待办查询/新增/完成、动作）并带调用轨迹；**长期记忆**：模型用 `[记住: …]` 标记的事实（或用户明确说「记住」的内容）写入 `memory.json`，下一次聊天按关键词 2-gram 召回注入 system prompt，设置里可清空。
+- **AI 聊天增强**：完整记录窗口（`760×720`，单条删除/按轮清理/清空）；token 用量（服务端有 usage 用真实值，否则按字数估算并标 ≈）；后续轮次可带历史图片；内置 6 张原创 SVG 表情包；AI 碎碎念；8 个本地工具（时间、天气、行情、系统资源、待办查询/新增/完成、动作）并带调用轨迹；**长期记忆**默认关闭。保存前可以编辑并确认，保存在 `memory.json`。在设置中可以搜索、单条删除或清空，关掉功能后保留已有数据。
 - **语音**：Edge 在线角色音色（8 个中文音色）、语速、音量；长回复按句合成、预取下一句；自动碎碎念、待办提醒、聊天回复默认朗读（可在设置里逐项关）；失败自动回落系统语音。聊天里的 🎙 优先 Web Speech；Windows 失败时回落 System.Speech，macOS 依赖 WebView 的 Web Speech，Linux 没有离线识别。**provider 槽位**：设置页的来源列表由注册表生成，内置 edge/system，可用 `registerVoiceProvider` 追加自定义实现。
-- **待办事项**：正文 + 可选到期时间；添加后可编辑正文/到期；拖动 ⋮⋮ 手动排序（可恢复按到期）；未完成在前、到期近的在前；到期前 7 天起按 24h → 12h → 4h → 1h → 20m → 5m 提醒，逾期 30 分钟 / 6 小时（一周后停）；`D` 键或右键打开头顶浮层；提醒会朗读。
+- **待办事项** 支持手动排序、按期排序、自然语言时间、提前提醒、到期提醒、稍后提醒、每日 / 每周 / 每月重复。多条到期合并提醒。
 - **查询天气**：头顶浮层有「现在 / 逐小时 / 7 天 / 空气」四页；当前天气 + 体感/湿度/风速/降水、逐小时温湿度与降雨概率、7 天高低温、US AQI/PM2.5/PM10；降雨/大风/高低温/雷雨/空气提醒按预报推算。城市默认按出口 IP 粗定位（UAPI 优先，ip-api / ipwho.is + Open-Meteo 兜底），可填城市覆盖；环境也交给聊天和碎碎念。
 - **行情**：右键「看行情」或按 `M` 打开浮层，分「全球 / 股票 / 持仓 / 提醒」四个页签。全球默认 `XAUUSD`，「＋ 添加自选」先列常用品种（黄金、白银、原油、美元指数、比特币、标普 500 等），支持中文/英文/代码搜索，biquote 5 秒轮询。股票默认贵州茅台，支持 A股、ETF、指数、港股、美股，热门名单 + 名称/代码/拼音搜索；腾讯报价优先、东财兜底，交易时段 5 秒、休市 60 秒。点股票行进入蜡烛 K 线（日/周/月/5分/15分/60分、成交量、MA5/MA10，缓存 10 分钟）。自选最多 12 个/只，可拖 `⋮⋮` 排序、按品种类型分组筛选、按涨幅/名称排序，最近搜索会记住。行情仅供参考，不含 Level-2 和交易所授权数据。
 - **持仓 / 提醒**：持仓记录数量、成本价和币种，按实时报价算市值、当日盈亏和累计盈亏，USD/HKD 按 USDCNH/USDHKD 折人民币。提醒支持价格高于/低于、涨幅/跌幅达到阈值；命中时桌宠气泡 + 系统通知 + 朗读，条件解除后自动复位，休市不会误报。数据都存 `localStorage`（`deskling.positions` / `deskling.price.alerts`）。
@@ -103,7 +105,7 @@ bun scripts/publish-assets.mjs 1.0.0
 - **多宠物**：设置页最多再加 2 只陪玩，各自一个透明窗口（pet-2 / pet-3），可独立选宠物包、换装、停靠角落和漫游；碎碎念/提醒/说梦话/前台感知只由主宠物负责，避免多只同时说话。
 - **前台应用联动**：可选读取当前前台进程名，在切换到代码编辑器、浏览器、聊天软件等时给一句本地气泡；窗口标题默认不交给 AI，打开「允许把窗口标题交给 AI」后才作为聊天/碎碎念背景。
 - **独立设置页**：`780×720` 独立窗口，分组：外观（字号）、宠物（包/换装/大小/位置/物理/动画池/漫游/梦话/前台）、语音、聊天、行为（人设/碎碎念间隔/记忆轮数/长期记忆/点击音效/系统通知/手机传感器）、模型服务、数据。保存写入 `settings.json`，宠物窗口即时重载。
-- **内置 FreeLLMAPI**：首次启动从 npm 下载路由器 payload；之后应用启动时用随包/系统 Node 拉起，退出时结束；7 个 keyless 提供方免服务商 Key；设置 → 模型服务 只配置 Base URL / 模型 / Key。
+- **内置 FreeLLMAPI**：按需从 npm 下载路由器 payload；之后应用启动时用随包/系统 Node 拉起，退出时结束；7 个 keyless 提供方免服务商 Key；设置 → 模型服务 只配置 Base URL / 模型 / Key。
 - **穿透**：只有宠物身体命中区和打开的菜单/面板接收鼠标，其余透明区域点击穿透到下层应用。
 - **DPI**：真实 150% 缩放下会重排窗口并重新锚定右下角（见 `spike/RESULTS.md`）。
 
@@ -160,7 +162,7 @@ src-tauri/
   src/environment.rs  UAPI / IP 定位 / Open-Meteo 预报+空气质量/提醒
   src/system.rs       sysinfo CPU/内存/磁盘/网络 + GPU 采样线程
 voice/                Edge TTS Node sidecar + Windows STT PowerShell 脚本
-freellmapi/           仓库只保留 NOTICE.md；运行时 payload 首次启动从 npm 下载到应用数据目录
+freellmapi/           仓库只保留 NOTICE.md；运行时 payload 按需从 npm 下载到应用数据目录
 public/pets/          宠物包索引（Lulu 素材首次启动从 GitHub Releases 下载，仓库不存）
 public/memes/         6 张原创 SVG 表情包 + 清单
 scripts/mock-ai.mjs   本地 OpenAI 兼容 mock 服务
@@ -172,6 +174,8 @@ scripts/cdp/          经 WebView2 CDP 驱动真实 UI 的联调脚本
 `public/pets/` 只保留 `index.json`；默认宠物 Lulu 的 109 段透明动画不提交仓库，首次启动从 GitHub Releases 下载到 `%APPDATA%\com.deskling.app\pets\lulu`。macOS 会在同目录生成 `anim-mac/*.mov`（HEVC-with-Alpha），不会进入素材包发布流程。素材生产流程见 [`pipeline/README.md`](pipeline/README.md)，发布素材包用 `bun scripts/publish-assets.mjs`。`public/memes/` 的 SVG 是 Deskling 自己画的简单占位表情。
 
 ## 实机验证（2026-11-27，Windows 11）
+
+> 以下 Windows 和 Linux 记录来自当时的版本。当前操作和数据位置见下方使用说明。当前版本的检查范围见[实施清单](../../docs/implementation-2026-12-24.md)。
 
 以下 Windows 结果来自真机；Linux 已在 WSL2 中构建并跑通首启流程（见下一节），但还不是真实桌面环境；macOS 已通过 GitHub Actions 构建并在 M5 上启动，透明动画改用 HEVC-with-Alpha，需等这次构建后再做真机确认。
 
@@ -186,7 +190,7 @@ scripts/cdp/          经 WebView2 CDP 驱动真实 UI 的联调脚本
 - **工具调用**：问「现在几点」→ 轨迹 `🔧 get_time` / `✓ get_time`，回复「现在是 9点44分喔～」；说「帮我记一条待办：明天下午三点开会」→ `add_todo` 工具写入 `todos.json`，`dueAt` 为明天 15:00。
 - **表情包**：问「给我发个表情包，开心一点的」→ 模型回复末尾 `[图:开心]`，聊天里显示 320×320 的 `happy.svg`；表情标记不留在文本里。
 - **AI 碎碎念**：概率 100% 时模型偶尔复述提示词，已被校验拒绝并回落到配置台词；`mutter-ai-error` 留痕，不把英文提示词念给用户。
-- **完整记录**：`760×720` 窗口显示 8 条 / 4 轮；单条删除后 `chat.json` 从 10 条变 9 条，按轮删除后再减 2；图片与表情包重新加载正常。
+- **完整记录**：`760×720` 窗口显示 8 条 / 4 轮；单条删除后 旧版 `chat.json` 从 10 条变 9 条，按轮删除后再减 2；图片与表情包重新加载正常。
 - **待办编辑 / 拖动**：编辑「买牛奶」→「买牛奶和面包」落盘；把第一条拖到第三条后，`todos.json` 写入 order 0/1/2，列表顺序变为「写周报 / 给花浇水 / 买牛奶和面包」；「按到期排序」可清除手动顺序。
 - **天气**：天气浮层显示当前（晴 18°C、湿度 85%、风速 15.5 km/h、降水 0 mm、AQI 122）+「逐小时 / 7 天 / 空气」四页；7 天预报实际显示 6 天日期与高低温、降雨概率；AQI 超标时出现「空气质量不太好」提醒；Open-Meteo 预报与空气接口均返回数据。
 - **系统资源**：浮层显示 CPU 15%、内存 28.8/31.7 GB、GPU Intel UHD Graphics 730 20%、网络 ↓21 KB/s / ↑18 KB/s、累计 23.7/22.8 GB、运行 2 天 22 小时。
@@ -235,13 +239,13 @@ scripts/cdp/          经 WebView2 CDP 驱动真实 UI 的联调脚本
 - Linux 原生 Wayland 不允许读取全局指针和任意定位窗口；有 XWayland 时会自动切 X11，纯 Wayland 下命中穿透和拖拽甩抛会退化。
 - Linux AppImage 通过 `bundleMediaFramework` 内置 GStreamer 插件（体积约 +12 MB）；不内置时 WebKit 找不到 `appsink`，宠物视频无法解码。
 - 应用被强制结束（任务管理器 / 开发时 kill）时 sidecar 可能残留；下次启动会先验证 3001 上的 FreeLLMAPI / 3002 上的 voice sidecar。
-- 待办提醒只在应用运行时生效，没有系统通知或后台常驻；切到后台/睡觉/浮层打开时顺延。
-- 聊天记录按宠物包存为 `chat-<pack>.json`，待办、设置都存本地，换电脑不会同步；图片存 `images/`，清理历史只删所有宠物都不再引用的图片。
+- 应用运行时执行待办提醒。可选择系统通知，休眠恢复后补查。退出后不提供系统级定时任务。
+- 聊天记录按宠物包存为 `chat-<pack>.json`，待办、设置都存本地，换电脑不会同步；图片存 `images/`，单独清理一只宠物的历史时只删其他宠物不再引用的图片。设置中的分项清理可以单独选择当前聊天、图片和记忆。
 - 窗口 580×600、宠物 460；浮层：待办 500×292、天气 500×330、行情 500×380（窗口矮时自动收缩）、系统资源 500×300、聊天 556×320；设置 780×720、记录 760×720。
 
 ## AI 聊天
 
-- **打开**：右键宠物 →「对话」，或点一下宠物后按 `T`；`Esc` 关。待办用 `D` 或右键「待办事项」。
+- **打开**：右键宠物 →「对话」，或点一下宠物后按 `T`；`Esc` 关。待办用 `D` 或右键「待办事项」。 支持将聊天移至独立窗口。
 - **面板**：聊天面板压在窗口上半部，宠物留在下面继续演；右上角是朗读、完整记录、设置和关闭。
 - **中止**：流式期间「发送」变成「停止」，按一下保留已收到的部分并标「（已停止）」。
 - **朗读**：右上角 🔊 开关；设置里可选 Edge 中文音色、语速、音量；每条回复下「朗读」可强制读一次。
@@ -251,9 +255,9 @@ scripts/cdp/          经 WebView2 CDP 驱动真实 UI 的联调脚本
 - **用量**：助手消息下显示 `↑prompt · ↓completion · total tokens`，服务商没返回 usage 时标 ≈；聊天标题旁显示本次累计。
 - **历史**：聊天页右上角 📜 打开完整记录窗口；悬停消息可删除单条或整轮，底部可清空全部。
 - **AI 碎碎念**：设置 → 聊天 →「AI 碎碎念」开关与概率；只在主宠物空闲碎碎念时偶尔生成，失败/格式不对回落配置台词。
-- **上下文**：system prompt 带当下城市/天气、未完成待办、可用动作/表情、前台应用（可选）、当前时间；可以直接问「今天要带伞吗」「我还剩什么没做」。
+- **上下文** 发送前可检查本轮资料。确认时会核对正文、图片、工具、历史、模型和设置是否变化。选择“仅发本条”会排除历史、长期记忆、本地资料和工具，仍会在本地保存本轮会话。AI 新增或完成待办需要用户确认，回复失败也可查看已执行操作。
 - **动作联动**：模型在回复末尾写 `[anim:click-1]`，宠物会演对应动作；动作名来自 `animations.clicks`，不在列表里的忽略。
-- **历史文件**：`%APPDATA%\com.deskling.app\chat.json`；图片存同目录 `images/`；每次带最近 `behavior.memoryRounds` 轮（默认 10）。
+- **历史文件** `%APPDATA%\com.deskling.app\chat-<pack>.json`，图片存同目录 `images/`。记忆轮数设为 0 时关闭历史消息。
 - **Key**：内置 FreeLLMAPI 的统一 Key 由 sidecar 从 SQLite 自动读取；其他服务商存系统凭据管理器（Windows Credential Manager / macOS Keychain / Linux Secret Service），不写进配置文件。
 
 ## 语音
@@ -269,14 +273,15 @@ scripts/cdp/          经 WebView2 CDP 驱动真实 UI 的联调脚本
 ## 待办 / 天气 / 行情 / 系统资源
 
 - **待办**：正文 + 可选到期时间；自绘日历（周一起算、日期/小时/分钟网格、5 分钟一档、今天/清除/完成，过去时间拦截）。添加后可 ✎ 编辑正文/到期；拖动 ⋮⋮ 手动排序，底部「按到期排序」恢复自动排序。未完成在前、到期近的在前、无期限垫底；完成变绿划线；删除要点两次（2.5 秒内再点「确认」）。存 `%APPDATA%\com.deskling.app\todos.json`（version 1，字段含 `order`）。
-- **提醒**：每 60 秒检查；距到期 7 天内按 1 天 → 12 小时 → 4 小时 → 1 小时 → 20 分钟 → 5 分钟；逾期 1 天内每 30 分钟、一周内每 6 小时；气泡 15 秒并朗读（可关）；`lastRemindedAt` 落盘。
+- **任务管理** 支持分类、四档优先级、子任务、来源、关键词检索、日历、批量完成、恢复和删除。最多 200 条进行中待办，含完成归档总计最多 5200 条。通过[桌宠 MCP](../../servers/deskling-control-mcp/README.md) 可把核实后的禅道、飞书或邮件状态写入已关联的本地待办。同步需单独预览和确认。
+- **提醒** 按每条待办的提前时间、截止时间和稍后时间安排。提前提醒不会跳过截止提醒，稍后提醒保留原截止时间。记录提醒结果，失败时会重试。
 - **天气**：浮层四页；UAPI 当前天气/城市/空气质量，Open-Meteo 逐小时 + 7 天预报与空气质量；降雨/大风/高低温/雷雨/空气提醒按预报推算；浮层每 15 分钟自动刷新，城市覆盖存 `environment.json`。
 - **行情**：biquote REST 批量取价（`/api/latest`），自选最多 12 个，存 `localStorage` 的 `deskling.market.watchlist`；浮层打开时 5 秒轮询，关闭即停；后台另按 20 秒刷新给提醒和 AI 用。价格用 `mid`（这个源没有真实 `last`/`volume`）；`marketState=closed` 或 `stale=true` 时只展示最后价格并降级涨跌颜色。添加自选先查本地常用目录（中文/英文别名/代码），含拉丁字母或数字才再查 biquote 远程搜索。拖拽只重排数组，不触发重新报价。
 - **股票**：A股/ETF/指数走腾讯 `qt.gtimg.cn`（GBK），港股/美股走腾讯；腾讯缺失或整批失败时逐只走东财 `stock/get` 兜底，K 线同理（美股直接走东财）。每次额外带 `sh000001` 当 A 股交易日时钟；交易时段 5 秒、休市 60 秒轮询。A股 9:30–11:30 / 13:00–15:00、港股 9:30–12:00 / 13:00–16:00、美股纽约时间 9:30–16:00；午休/收盘/节假日标「休市 / 停牌」。K 线用腾讯 ifzq 前复权日/周/月线和分钟线（美股/兜底走东财），画蜡烛、成交量、MA5/MA10，按股票+周期缓存 10 分钟。搜索由 Rust `stock_search` 代理东财 suggest（A股/ETF/指数/港股/美股），腾讯 smartbox 只兜底 A股。
 - **到价提醒**：规则存 `deskling.price.alerts`；后台行情每 10–20 秒检查一次，只在实时行情（开市且非 stale）下判断，命中后置 `triggered`，条件解除自动复位；触发时气泡 6 秒 + 系统通知（可关）+ 朗读（可关）。
 - **持仓**：存 `deskling.positions`（数量、成本、币种）；按报价算市值/累计盈亏/当日盈亏，USD、HKD 用 biquote 的 USDCNH、USDHKD 折人民币；报价缺失的持仓不计入汇总。
 - **AI 行情**：聊天 system prompt 会带自选最新价；新增本地工具 `get_market_quote`，可用 `XAUUSD`、`sh600519`、`hk00700`、`usAAPL` 或中文名查询。
-- **自选管理**：设置 → 行情 可导出/导入自选、提醒、持仓 JSON，恢复默认或清空；支持按品种类型分组筛选、按涨幅/名称排序、最近搜索；拖拽用指针手势，不依赖 HTML5 DnD。
+- **自选管理**：设置 → 行情 可导出/导入自选、提醒、持仓 JSON，预览后合并、保留或替换。恢复默认自选不会删除持仓和提醒；支持按品种类型分组筛选、按涨幅/名称排序、最近搜索；拖拽用指针手势，不依赖 HTML5 DnD。
 - **AKTools（可选）**：设置 → 行情 填地址并测试；股票 K 线页的「资料」按钮会读取 `stock_individual_info_em` 和 `stock_news_em`，未运行 AKTools 时只提示错误。Deskling 不内置 Python。
 - **系统资源**：CPU/内存/GPU/网络；CPU/内存/网络 1 秒，GPU 2 秒，磁盘 15 秒；打开浮层才轮询，关闭即停。1 秒刷新的 CPU/内存/网络采样是毫秒级轻量操作；GPU 单独 2 秒，不会明显影响系统。
 
@@ -290,14 +295,17 @@ scripts/cdp/          经 WebView2 CDP 驱动真实 UI 的联调脚本
 - **快捷键**：`T` 聊天、`D` 待办、`M` 行情。
 - **宠物包**：内置包首次启动下载到 `%APPDATA%\com.deskling.app\pets\<id>`；`assetPack` 可复用另一包的动画；`outfits` 里可以覆盖动画池/尺寸或加 SVG 配饰；索引在 `public/pets/index.json`。
 - **行为**：人设（留空用宠物包）、碎碎念开关/间隔、记忆轮数。
-- **数据**：完整记录、清空记录、恢复默认设置；AI Key 在模型服务分组里清除。
+- **运行诊断** 在设置的数据页按需采集本应用进程树的 CPU 和内存、可见宠物数、主窗口首次内容绘制时间和 WebView 请求次数。结果只在当前页暂存。
+- **设置** 可以搜索配置、恢复分组默认值、查看改动字段。保存前核对待修改项。模型切换和数据清理等独立操作会明确报告结果。
+- **隐私清理** 可分别选择本机所有宠物的聊天、图片、长期记忆及上次恢复快照中的对应三项。清理图片也会去掉引用。清理当前数据会取消在途聊天。手动导出的备份需另行保管或删除。
+- **数据** 支持分项导出和恢复设置、待办、记忆、聊天和可选图片。恢复前核对范围和数量，已有文件备份在应用数据目录的 `previous-desktop.json`。备份为明文，请妥善保管。导入含图聊天前会校验图片引用，预览后目标发生变化时需要重新预览。服务密钥不随同迁移。行情数据在行情页单独备份。
 
 ## 内置 FreeLLMAPI（免服务商 Key）
 
-Deskling 使用 [freellmapi](https://github.com/tashfeenahmed/freellmapi) 路由器（MIT）：首次启动从 npm 下载 `dsh-freellmapi@1.2.12` 的 tarball（校验 sha256，解出 vendor 里的 `server-dist` / `node_modules` / `client-dist`），之后启动应用时用**随包或系统 Node** 作为 sidecar 拉起，退出应用时用 `taskkill /pid /t /f` 结束整棵进程树。
+Deskling 使用 [freellmapi](https://github.com/tashfeenahmed/freellmapi) 路由器（MIT）：按需从 npm 下载 `dsh-freellmapi@1.2.12` 的 tarball（校验 sha256，解出 vendor 里的 `server-dist` / `node_modules` / `client-dist`），之后启动应用时用**随包或系统 Node** 作为 sidecar 拉起，退出应用时用 `taskkill /pid /t /f` 结束整棵进程树。
 
-- **默认就绪**：首次启动在 `%APPDATA%\com.deskling.app\freellmapi\runtime\` 建 SQLite 库、生成 `ENCRYPTION_KEY` 和统一 Key，播种 7 个 keyless 提供方。AI 设置默认 `http://127.0.0.1:3001/v1` + `auto`；统一 Key 由 Rust 直接从 `settings.unified_api_key` 读出，**不用粘贴**。
-- **界面**：设置 → 模型服务 里配置 Base URL / 模型 / Key；内置路由随应用启停，聊天只调用 `/v1`，不加载路由器自带控制台。
+- **准备就绪后**：首次运行路由器时在 `%APPDATA%\com.deskling.app\freellmapi\runtime\` 建 SQLite 库、生成 `ENCRYPTION_KEY` 和统一 Key，播种 7 个 keyless 提供方。AI 设置默认 `http://127.0.0.1:3001/v1` + `auto`；统一 Key 由 Rust 直接从 `settings.unified_api_key` 读出，**不用粘贴**。
+- **界面**：设置 → 模型服务 里配置 Base URL / 模型 / Key；内置路由随应用启停，聊天只调用 `/v1`，不加载路由器自带控制台。 “测试连接”仅探测服务。点击“验证并应用”才会切换配置并更新凭据。有历史配置时，可用“恢复上一配置”回退模型和对应的本机凭据。远程服务需要凭据。
 - **端口冲突**：3001 被别的程序占用时会验证对方是否是 FreeLLMAPI，不是就报错，不会把别的服务当成路由器。
 - **要求**：安装时检测系统 Node（server 的 engines 要求 >= 22.13）；没有或不满足时下载便携 Node 22.13 到应用目录。
 - **边界**：keyless 提供方限额低、可能记录 prompt；模型目录会滞后；图片聊天和工具调用不保证（多为纯文本模型）。别发隐私或截图。
@@ -305,4 +313,4 @@ Deskling 使用 [freellmapi](https://github.com/tashfeenahmed/freellmapi) 路由
 
 ## 还没有
 
-语音克隆、余额、官方气象预警、系统通知/后台常驻、自动更新、安装包签名。
+语音克隆、余额、官方气象预警、退出后的离线提醒、自动更新、安装包签名。

@@ -12,7 +12,7 @@
   test.click();
   for (let i = 0; i < 40; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 500));
-    const line = document.body.innerText
+    const line = document.body.textContent
       .split('\n')
       .map((s) => s.trim())
       .find((s) => /连接(成功|失败)/.test(s));

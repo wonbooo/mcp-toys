@@ -17,6 +17,6 @@
       keySet: status.key_set,
       error: status.error,
     },
-    logTail: document.getElementById('chat-log').innerText.slice(-800),
+    logTail: document.getElementById('chat-log').textContent.slice(-800),
   });
 })();

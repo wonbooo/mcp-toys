@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { saveRows } from '../market/storage';
 
 export type PositionSource = 'global' | 'stock';
 export type PositionCurrency = 'CNY' | 'HKD' | 'USD';
@@ -68,14 +69,17 @@ export function readPositions(): Position[] {
   }
 }
 
-export function writePositions(positions: readonly Position[]): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(POSITIONS_STORAGE_KEY, JSON.stringify(normalizePositions(positions)));
-    window.dispatchEvent(new Event('deskling:positions-changed'));
-  } catch {
-    /* 存储不可用时只影响持久化 */
-  }
+export function writePositions(
+  value: readonly Position[],
+  expected?: readonly Position[],
+): boolean {
+  return saveRows(
+    POSITIONS_STORAGE_KEY,
+    value,
+    normalizePositions,
+    'deskling:positions-changed',
+    expected,
+  );
 }
 
 export type NewPosition = Pick<
@@ -99,8 +103,10 @@ export function usePositions() {
   }, []);
 
   const save = useCallback((next: Position[]) => {
-    writePositions(next);
+    if (!writePositions(next, ref.current)) return false;
+    ref.current = next;
     setPositions(next);
+    return true;
   }, []);
 
   const add = useCallback(
@@ -109,7 +115,7 @@ export function usePositions() {
         ...input,
         id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       };
-      save(normalizePositions([...ref.current, position]));
+      return save([...ref.current, position]);
     },
     [save],
   );

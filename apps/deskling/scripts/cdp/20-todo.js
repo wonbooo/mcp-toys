@@ -46,7 +46,7 @@
     menuItems,
     panelOpen: !document.getElementById('todo-panel').hidden,
     todoInputVisible: Boolean(input.offsetParent),
-    list: document.getElementById('todo-list').innerText,
-    panelText: document.getElementById('todo-panel').innerText.slice(0, 500),
+    list: document.getElementById('todo-list').textContent,
+    panelText: document.getElementById('todo-panel').textContent.slice(0, 500),
   });
 })();

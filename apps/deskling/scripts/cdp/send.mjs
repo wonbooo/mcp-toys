@@ -1,8 +1,5 @@
-// Drive the React chat with real CDP input (not synthetic DOM events).
-import { readFile } from 'node:fs/promises';
 import { pickPage } from '../cdp-pick.mjs';
 
-const port = process.env.CDP_PORT ?? '9222';
 const text = process.argv[2] ?? '你好呀！请用一句话介绍你自己。';
 const page = await pickPage('pet');
 if (!page) {

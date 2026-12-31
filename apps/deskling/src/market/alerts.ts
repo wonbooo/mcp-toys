@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { saveRows } from '../market/storage';
 
 export type AlertSource = 'global' | 'stock';
 export type AlertKind = 'above' | 'below' | 'changeUp' | 'changeDown';
@@ -86,14 +87,8 @@ export function readAlerts(): AlertRule[] {
   }
 }
 
-export function writeAlerts(rules: readonly AlertRule[]): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(ALERTS_STORAGE_KEY, JSON.stringify(normalizeAlerts(rules)));
-    window.dispatchEvent(new Event('deskling:alerts-changed'));
-  } catch {
-    /* 存储不可用时只影响持久化 */
-  }
+export function writeAlerts(value: readonly AlertRule[], expected?: readonly AlertRule[]): boolean {
+  return saveRows(ALERTS_STORAGE_KEY, value, normalizeAlerts, 'deskling:alerts-changed', expected);
 }
 
 export type NewAlert = Pick<AlertRule, 'source' | 'symbol' | 'name' | 'kind' | 'value'>;
@@ -114,8 +109,10 @@ export function useAlerts() {
   }, []);
 
   const save = useCallback((next: AlertRule[]) => {
-    writeAlerts(next);
+    if (!writeAlerts(next, rulesRef.current)) return false;
+    rulesRef.current = next;
     setRules(next);
+    return true;
   }, []);
 
   const add = useCallback(
@@ -127,9 +124,9 @@ export function useAlerts() {
         triggered: false,
         lastTriggeredAt: null,
       };
-      save(normalizeAlerts([...rules, rule]));
+      return save([...rulesRef.current, rule]);
     },
-    [rules, save],
+    [save],
   );
 
   const remove = useCallback(

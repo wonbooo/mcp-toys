@@ -34,7 +34,7 @@
   let body = '';
   for (let i = 0; i < 30; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 500));
-    body = document.getElementById('weather-panel').innerText;
+    body = document.getElementById('weather-panel').textContent;
     if (body.includes('已保存城市覆盖') || body.includes('保存失败')) break;
   }
   return JSON.stringify({

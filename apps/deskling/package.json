@@ -8,6 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "pipeline": "bun pipeline/cli.ts",
+    "prepare:desktop": "bun scripts/prepare.ts",
+    "test:native": "bun run prepare:desktop && bun run cargo test --manifest-path src-tauri/Cargo.toml --lib --locked",
     "prepare:runtime": "bun scripts/prepare-runtime.mjs",
     "installer": "bun scripts/build-installer.mjs",
     "publish:assets": "bun scripts/publish-assets.mjs",

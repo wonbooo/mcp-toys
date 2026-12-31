@@ -26,7 +26,7 @@
   for (let i = 0; i < 40; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 400));
     const panel = document.getElementById('weather-panel');
-    const body = panel.innerText;
+    const body = panel.textContent;
     if (!panel.hidden && (body.includes('风速') || body.includes('暂时查不到'))) {
       return JSON.stringify({
         body: body.slice(0, 600),

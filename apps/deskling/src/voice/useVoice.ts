@@ -275,11 +275,11 @@ export function useVoice(settings: AppSettings, isDesktop: boolean, log: Logger)
           setError('未注册的语音 provider');
           return false;
         }
-        let pending = synthesize(sentences[0]!);
+        let pending = synthesize(sentences[0]);
         for (let index = 0; index < sentences.length; index += 1) {
           const url = await pending;
           if (gen !== generation.current) return false;
-          if (index + 1 < sentences.length) pending = synthesize(sentences[index + 1]!);
+          if (index + 1 < sentences.length) pending = synthesize(sentences[index + 1]);
           const audio = new Audio(url);
           audio.volume = Math.max(0, Math.min(1, voice.volume));
           audioRef.current = audio;

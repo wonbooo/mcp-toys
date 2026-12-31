@@ -1,12 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadConfig, loadPacks, type PetConfig, type PetPackInfo } from '../config';
 import { voiceProviderOptions } from '../voice/providers';
-import type { VoiceAudio, VoiceInfo, VoiceStatus } from '../voice/useVoice';
+import { useVoice, type VoiceInfo, type VoiceStatus } from '../voice/useVoice';
 import { AnimationMultiPicker, AnimationSinglePicker } from './AnimationPicker';
+import { BackupPanel } from './BackupPanel';
+import { ConversationSettings } from './ConversationSettings';
+import { DiagnosticsPanel } from './DiagnosticsPanel';
+import { edits, rebase } from './draft';
 import { MarketSettingsPanel } from './MarketSettingsPanel';
+import { ModelPanel } from './ModelPanel';
 import { PetManagePanel } from './PetManagePanel';
 import type { AppSettings, Corner, PetSettings, PositionSettings } from './types';
 import { useSettings } from './useSettings';
@@ -35,139 +40,27 @@ const CORNERS: { value: Corner; label: string }[] = [
 
 const DEFAULT_POSITION = { corner: 'bottom-right' as Corner, marginX: 24, marginY: 24 };
 
-function Section({
-  title,
-  children,
-  note,
-}: {
-  title: string;
-  children: React.ReactNode;
-  note?: string;
-}) {
-  return (
-    <section className="rounded-2xl border border-black/[0.07] bg-white/80 p-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-      <h2 className="mb-3 text-[15px] font-semibold text-[#2b2b2b]">{title}</h2>
-      <div className="flex flex-col gap-3">{children}</div>
-      {note && (
-        <p className="mt-2 text-[11px] leading-relaxed text-[rgba(43,43,43,0.45)]">{note}</p>
-      )}
-    </section>
-  );
-}
+import { Row, Section, Slider, Toggle } from './controls';
+import { PrivacyPanel } from './PrivacyPanel';
+import { DEFAULT_SETTINGS } from './types';
 
-function Row({
-  label,
-  desc,
-  children,
-}: {
-  label: string;
-  desc?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] text-[#2b2b2b]">{label}</div>
-        {desc && (
-          <div className="mt-0.5 text-[11px] leading-snug text-[rgba(43,43,43,0.45)]">{desc}</div>
-        )}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
-
-function Toggle({
-  checked,
-  onChange,
-  label,
-  desc,
-}: {
-  checked: boolean;
-  onChange: (value: boolean) => void;
-  label: string;
-  desc?: string;
-}) {
-  return (
-    <Row label={label} desc={desc}>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        className={`relative h-6 w-11 rounded-full transition-colors ${
-          checked ? 'bg-[#4a7dff]' : 'bg-black/[0.14]'
-        }`}
-        onClick={() => onChange(!checked)}
-      >
-        <span
-          className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-[left] ${
-            checked ? 'left-[22px]' : 'left-0.5'
-          }`}
-        />
-      </button>
-    </Row>
-  );
-}
-
-function Slider({
-  value,
-  min,
-  max,
-  step = 1,
-  suffix = '',
-  onChange,
-}: {
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  suffix?: string;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <input
-        type="range"
-        className="h-1.5 w-36 accent-[#4a7dff]"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(event) => onChange(Number(event.target.value))}
-      />
-      <span className="w-14 text-right text-[12px] tabular-nums text-[rgba(43,43,43,0.6)]">
-        {Number.isInteger(value) ? value : value.toFixed(2)}
-        {suffix}
-      </span>
-    </div>
-  );
-}
-
-function TextInput({
-  value,
-  onChange,
-  placeholder,
-  type = 'text',
-  className = '',
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  type?: string;
-  className?: string;
-}) {
-  return (
-    <input
-      type={type}
-      className={`cute-input ${className}`}
-      value={value}
-      placeholder={placeholder}
-      spellCheck={false}
-      onChange={(event) => onChange(event.target.value)}
-    />
-  );
-}
-
+const sectionFields: Partial<Record<Tab, 'appearance' | 'pet' | 'voice' | 'chat' | 'behavior'>> = {
+  look: 'appearance',
+  pet: 'pet',
+  voice: 'voice',
+  chat: 'chat',
+  behavior: 'behavior',
+};
+const keywords: Record<Tab, string> = {
+  look: '字号 窗口 缩放',
+  pet: '动作 位置 拖拽 漫游 梦话 重力 安装 管理',
+  voice: '音量 语速 朗读 语音输入',
+  chat: '上下文 历史 图片 工具 待办 前台 天气 隐私 聊天',
+  behavior: '人设 碎碎念 长期记忆 通知 音效',
+  model: 'API Key 密钥 测试 回滚 模型',
+  market: '股票 自选 行情',
+  data: '诊断 清理 恢复 备份 隐私 图片 聊天 快照 重置',
+};
 type RuntimeStatus = {
   bundled: boolean;
   ready: boolean;
@@ -189,14 +82,40 @@ export function SettingsApp() {
   const [voiceList, setVoiceList] = useState<VoiceInfo[]>([]);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null);
   const [voiceTest, setVoiceTest] = useState('');
-  const [aiBase, setAiBase] = useState('');
-  const [aiModel, setAiModel] = useState('');
-  const [aiKey, setAiKey] = useState('');
-  const [aiStatus, setAiStatus] = useState('');
+  const [filter, setFilter] = useState('');
+  const baseline = useRef(settings);
+  const changes = edits(settings, draft, settings);
+  const dirty = changes.length > 0;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const [closing, setClosing] = useState(false);
+  const previewVoice = useVoice(draft, isTauri, () => {});
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
 
   useEffect(() => {
-    setDraft(settings);
+    const base = baseline.current;
+    baseline.current = settings;
+    const merged = rebase(base, draftRef.current, settings);
+    for (const conflict of edits(base, draftRef.current, settings).filter((e) => e.conflict)) {
+      if (
+        !window.confirm(
+          [
+            `${conflict.path} 已在别处更新`,
+            `保留草稿 ${JSON.stringify(conflict.mine)}`,
+            `取消则采用 ${JSON.stringify(conflict.theirs)}`,
+          ].join('\n'),
+        )
+      ) {
+        const keys = conflict.path.split('.');
+        const field = keys.pop();
+        let cursor: Record<string, unknown> = merged;
+        if (field) {
+          for (const key of keys) cursor = cursor[key] as Record<string, unknown>;
+          cursor[field] = conflict.theirs;
+        }
+      }
+    }
+    setDraft(merged);
   }, [settings]);
 
   useEffect(() => {
@@ -252,21 +171,6 @@ export function SettingsApp() {
       .then(setVoiceStatus)
       .catch(() => {});
   }, []);
-
-  useEffect(() => {
-    if (tab !== 'model' || !isTauri) return;
-    void (async () => {
-      try {
-        const value = await invoke<{ base_url: string; model: string }>('ai_get_settings');
-        setAiBase(value.base_url);
-        setAiModel(value.model);
-        const hasKey = await invoke<boolean>('ai_has_key');
-        setAiStatus(hasKey ? '已保存 Key（内置路由会自动读取）' : '还没有 Key');
-      } catch (reason) {
-        setAiStatus(String(reason));
-      }
-    })();
-  }, [tab]);
 
   const patchPet = useCallback((patch: Partial<PetSettings>) => {
     setDraft((value) => ({ ...value, pet: { ...value.pet, ...patch } }));
@@ -386,11 +290,21 @@ export function SettingsApp() {
 
   const onSave = async () => {
     setStatus('保存中…');
-    const saved = await save(draft);
+    const saved = await save(rebase(baseline.current, draft, settings));
+    if (saved) {
+      baseline.current = saved;
+      setDraft(saved);
+    }
     setStatus(saved ? '已保存，宠物会立即应用。' : '保存失败');
+    return Boolean(saved);
   };
 
-  const close = async () => {
+  const close = async (force = false) => {
+    if (dirty && !force) {
+      setClosing(true);
+      return;
+    }
+    setClosing(false);
     if (isTauri) {
       try {
         await invoke('hide_window');
@@ -406,16 +320,8 @@ export function SettingsApp() {
     if (!isTauri) return;
     setVoiceTest('合成中…');
     try {
-      const result = await invoke<VoiceAudio>('voice_speak', {
-        text: '你好呀，我是 Deskling。',
-        voice: draft.voice.voice,
-        rate: draft.voice.rate,
-      });
-      const audio = new Audio(result.dataUrl);
-      audio.volume = Math.max(0, Math.min(1, draft.voice.volume));
-      setVoiceTest('播放中…');
-      audio.onended = () => setVoiceTest('播放完成');
-      await audio.play();
+      const ok = await previewVoice.speak('你好呀，我是 Deskling。', { force: true });
+      setVoiceTest(ok ? '试听完成' : '没有播放，请检查所选语音来源');
     } catch (reason) {
       setVoiceTest(`失败：${String(reason)}`);
     }
@@ -433,59 +339,15 @@ export function SettingsApp() {
     }
   };
 
-  const saveAi = async () => {
-    if (!isTauri) return;
-    setAiStatus('保存中…');
-    try {
-      await invoke('ai_set_settings', {
-        settings: { base_url: aiBase.trim(), model: aiModel.trim(), temperature: 0.8 },
-      });
-      if (aiKey.trim()) {
-        await invoke('ai_set_key', { key: aiKey.trim() });
-        setAiKey('');
-      }
-      const hasKey = await invoke<boolean>('ai_has_key');
-      setAiStatus(hasKey ? '已保存' : '已保存，但还没有 Key');
-    } catch (reason) {
-      setAiStatus(`保存失败：${String(reason)}`);
-    }
-  };
-
-  const testAi = async () => {
-    if (!isTauri) return;
-    setAiStatus('测试中…');
-    try {
-      await saveAi();
-      setAiStatus(await invoke<string>('ai_test'));
-    } catch (reason) {
-      setAiStatus(`测试失败：${String(reason)}`);
-    }
-  };
-
-  const clearHistory = async () => {
-    if (!isTauri || !window.confirm('清空全部聊天记录和图片？')) return;
-    try {
-      await invoke('ai_clear_history');
-      setStatus('聊天记录已清空。');
-    } catch (reason) {
-      setStatus(`清空失败：${String(reason)}`);
-    }
-  };
-
-  const clearKey = async () => {
-    if (!isTauri) return;
-    try {
-      await invoke('ai_set_key', { key: '' });
-      setAiStatus('API Key 已清除。');
-    } catch (reason) {
-      setAiStatus(`清除失败：${String(reason)}`);
-    }
-  };
-
+  const field = sectionFields[tab];
   const onReset = async () => {
     if (!window.confirm('恢复默认设置？宠物、语音、聊天偏好都会重置。')) return;
-    await reset();
-    setStatus('已恢复默认设置。');
+    const saved = await reset();
+    if (saved) {
+      baseline.current = saved;
+      setDraft(saved);
+    }
+    setStatus(saved ? '已恢复默认设置。' : '重置失败，原偏好保留。');
   };
 
   if (!ready) {
@@ -510,8 +372,21 @@ export function SettingsApp() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <nav className="flex w-[150px] shrink-0 flex-col gap-1 border-r border-black/[0.07] p-3">
-          {TABS.map((item) => (
+        <nav className="flex overflow-auto w-[150px] shrink-0 flex-col gap-1 border-r border-black/[0.07] p-3">
+          <input
+            aria-label="搜索设置分组"
+            placeholder="查找分组"
+            className="cute-input w-full"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {TABS.filter(
+            (item) =>
+              !filter ||
+              item.label.includes(filter) ||
+              item.id.includes(filter.toLowerCase()) ||
+              keywords[item.id].toLowerCase().includes(filter.trim().toLowerCase()),
+          ).map((item) => (
             <button
               key={item.id}
               type="button"
@@ -528,13 +403,27 @@ export function SettingsApp() {
           ))}
           <span className="flex-1" />
           <div className="rounded-xl bg-white/50 px-3 py-2 text-[11px] leading-relaxed text-[rgba(43,43,43,0.4)]">
-            修改后点右下角「保存」。
+            偏好应用后立即生效。
             <br />
-            宠物会立即应用并回到底部。
+            模型和数据操作单独生效。运行组件更新后重启。
           </div>
         </nav>
 
         <main className="cute-scroll min-h-0 flex-1 overflow-y-auto p-5">
+          {field && (
+            <div className="mb-3 flex items-center justify-between text-xs">
+              <span>
+                本组修改 {changes.filter((c) => c.path.startsWith(`${field}.`)).length} 项
+              </span>
+              <button
+                type="button"
+                className="cute-btn"
+                onClick={() => setField(field, structuredClone(DEFAULT_SETTINGS[field]))}
+              >
+                本组恢复默认值
+              </button>
+            </div>
+          )}
           {tab === 'look' && (
             <div className="flex max-w-[620px] flex-col gap-4">
               <Section title="字号" note="只放大界面文字，不改变宠物和窗口尺寸。">
@@ -1083,6 +972,7 @@ export function SettingsApp() {
                   <button
                     type="button"
                     className="cute-btn-primary"
+                    disabled={draft.voice.provider === 'none'}
                     onClick={() => void testVoice()}
                   >
                     试听
@@ -1116,256 +1006,29 @@ export function SettingsApp() {
             </div>
           )}
 
-          {tab === 'chat' && (
-            <div className="flex max-w-[620px] flex-col gap-4">
-              <Section title="记录与用量">
-                <Toggle
-                  checked={draft.chat.showUsage}
-                  onChange={(value) => setField('chat', { ...draft.chat, showUsage: value })}
-                  label="显示 token 用量"
-                  desc="服务端有 usage 就显示真实值，没有则用字数估算并标注。"
-                />
-                <Toggle
-                  checked={draft.chat.historyImages}
-                  onChange={(value) => setField('chat', { ...draft.chat, historyImages: value })}
-                  label="后续轮次带上历史图片"
-                  desc="只带最近几轮的图片；需要模型支持视觉。"
-                />
-                <Row label="最多历史图片">
-                  <Slider
-                    value={draft.chat.maxHistoryImages}
-                    min={0}
-                    max={8}
-                    step={1}
-                    suffix=" 张"
-                    onChange={(value) =>
-                      setField('chat', { ...draft.chat, maxHistoryImages: value })
-                    }
-                  />
-                </Row>
-              </Section>
-              <Section title="表情包与工具">
-                <Toggle
-                  checked={draft.chat.memes}
-                  onChange={(value) => setField('chat', { ...draft.chat, memes: value })}
-                  label="允许 AI 发表情包"
-                  desc="模型可以在回复末尾用 [图:名称] 选一张内置表情。"
-                />
-                <Toggle
-                  checked={draft.chat.tools}
-                  onChange={(value) => setField('chat', { ...draft.chat, tools: value })}
-                  label="允许工具调用"
-                  desc="时间、天气、系统资源、待办等本地只读/受控工具；模型不支持时自动退回提示词模式。"
-                />
-              </Section>
-              <Section title="AI 碎碎念">
-                <Toggle
-                  checked={draft.chat.aiMutter}
-                  onChange={(value) => setField('chat', { ...draft.chat, aiMutter: value })}
-                  label="用 AI 生成碎碎念"
-                  desc="空闲时偶尔让模型说一句；会消耗 token，失败自动用配置台词。"
-                />
-                <Row label="AI 概率">
-                  <Slider
-                    value={draft.chat.aiMutterChance}
-                    min={0}
-                    max={100}
-                    step={5}
-                    suffix="%"
-                    onChange={(value) => setField('chat', { ...draft.chat, aiMutterChance: value })}
-                  />
-                </Row>
-              </Section>
-            </div>
-          )}
-
-          {tab === 'behavior' && (
-            <div className="flex max-w-[620px] flex-col gap-4">
-              <Section title="人设" note="留空跟随宠物包的人设。">
-                <textarea
-                  className="cute-input min-h-[130px] resize-y"
-                  value={draft.behavior.persona}
-                  placeholder={packConfig?.ai.persona ?? '你是 Deskling……'}
-                  onChange={(event) =>
-                    setField('behavior', { ...draft.behavior, persona: event.target.value })
-                  }
-                />
-              </Section>
-              <Section title="碎碎念">
-                <Toggle
-                  checked={draft.behavior.mutterEnabled}
-                  onChange={(value) =>
-                    setField('behavior', { ...draft.behavior, mutterEnabled: value })
-                  }
-                  label="自动碎碎念"
-                  desc="空闲且没有打开面板时触发。"
-                />
-                <Row label="间隔下限">
-                  <Slider
-                    value={draft.behavior.mutterMinSeconds}
-                    min={10}
-                    max={1200}
-                    step={10}
-                    suffix="s"
-                    onChange={(value) =>
-                      setField('behavior', { ...draft.behavior, mutterMinSeconds: value })
-                    }
-                  />
-                </Row>
-                <Row label="间隔上限">
-                  <Slider
-                    value={draft.behavior.mutterMaxSeconds}
-                    min={10}
-                    max={3600}
-                    step={10}
-                    suffix="s"
-                    onChange={(value) =>
-                      setField('behavior', { ...draft.behavior, mutterMaxSeconds: value })
-                    }
-                  />
-                </Row>
-              </Section>
-              <Section title="提示与音效">
-                <Toggle
-                  checked={draft.behavior.clickSound}
-                  onChange={(value) =>
-                    setField('behavior', { ...draft.behavior, clickSound: value })
-                  }
-                  label="点击音效"
-                  desc="点击宠物时播一声很短的“啵”。"
-                />
-                <Toggle
-                  checked={draft.behavior.notifications}
-                  onChange={(value) =>
-                    setField('behavior', { ...draft.behavior, notifications: value })
-                  }
-                  label="系统通知"
-                  desc="窗口失焦时，聊天完成和待办提醒走系统通知。"
-                />
-              </Section>
-              <Section title="记忆">
-                <Row label="对话记忆轮数">
-                  <Slider
-                    value={draft.behavior.memoryRounds}
-                    min={1}
-                    max={50}
-                    step={1}
-                    suffix=" 轮"
-                    onChange={(value) =>
-                      setField('behavior', { ...draft.behavior, memoryRounds: value })
-                    }
-                  />
-                </Row>
-                <Toggle
-                  checked={draft.behavior.longTermMemory}
-                  onChange={(value) =>
-                    setField('behavior', { ...draft.behavior, longTermMemory: value })
-                  }
-                  label="长期记忆"
-                  desc="把对话要点持久化，之后聊天时按关键词召回。关闭后不再读写。"
-                />
-                <Row label="记忆数据">
-                  <button
-                    type="button"
-                    className="cute-btn rounded-lg px-3 py-1 text-[12px]"
-                    onClick={() => {
-                      if (!window.confirm('清空所有长期记忆？此操作不可撤销。')) return;
-                      void invoke('memory_clear').catch(() => {});
-                    }}
-                  >
-                    清空长期记忆
-                  </button>
-                </Row>
-              </Section>
-              <Section
-                title="手机传感器"
-                note="只在支持 DeviceOrientation / DeviceMotion 的浏览器里生效；桌面 Tauri 上不会触发。iOS 首次使用需要点一下宠物授权。"
-              >
-                <Toggle
-                  checked={draft.behavior.sensors.tiltGravity}
-                  onChange={(value) =>
-                    setField('behavior', {
-                      ...draft.behavior,
-                      sensors: { ...draft.behavior.sensors, tiltGravity: value },
-                    })
-                  }
-                  label="倾斜控制重力"
-                  desc="手机倾斜方向代替固定向下的重力；宠物飞行时生效。"
-                />
-                <Toggle
-                  checked={draft.behavior.sensors.shakeThrow}
-                  onChange={(value) =>
-                    setField('behavior', {
-                      ...draft.behavior,
-                      sensors: { ...draft.behavior.sensors, shakeThrow: value },
-                    })
-                  }
-                  label="摇一摇抛出"
-                  desc="摇动设备时沿加速度方向把宠物甩出去。"
-                />
-                <Toggle
-                  checked={draft.behavior.sensors.haptics}
-                  onChange={(value) =>
-                    setField('behavior', {
-                      ...draft.behavior,
-                      sensors: { ...draft.behavior.sensors, haptics: value },
-                    })
-                  }
-                  label="落地/碰撞振动"
-                  desc="支持的设备上，落地和宠物互撞时振动一下。"
-                />
-              </Section>
-            </div>
-          )}
-
+          <ConversationSettings
+            tab={tab}
+            draft={draft}
+            packConfig={packConfig}
+            setField={setField}
+          />
           {tab === 'market' && (
             <div className="max-w-[620px]">
               <MarketSettingsPanel />
             </div>
           )}
 
-          {tab === 'model' && (
-            <div className="flex max-w-[620px] flex-col gap-4">
-              <Section title="模型服务" note="和聊天齿轮里的设置是同一份；Key 存系统凭据管理器。">
-                <label className="block">
-                  <span className="cute-label">Base URL</span>
-                  <TextInput
-                    value={aiBase}
-                    onChange={setAiBase}
-                    placeholder="http://127.0.0.1:3001/v1"
-                  />
-                </label>
-                <label className="block">
-                  <span className="cute-label">模型</span>
-                  <TextInput value={aiModel} onChange={setAiModel} placeholder="auto" />
-                </label>
-                <label className="block">
-                  <span className="cute-label">API Key</span>
-                  <TextInput
-                    value={aiKey}
-                    onChange={setAiKey}
-                    type="password"
-                    placeholder="留空保持不变"
-                  />
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" className="cute-btn-primary" onClick={() => void testAi()}>
-                    测试连接
-                  </button>
-                  <button type="button" className="cute-btn" onClick={() => void saveAi()}>
-                    保存模型设置
-                  </button>
-                  <button type="button" className="cute-btn" onClick={() => void clearKey()}>
-                    清除 Key
-                  </button>
-                </div>
-                <div className="text-[11px] text-[rgba(43,43,43,0.5)]">{aiStatus}</div>
-              </Section>
-            </div>
-          )}
-
+          <div hidden={tab !== 'model'}>
+            <ModelPanel visible={tab === 'model'} />
+          </div>
           {tab === 'data' && (
             <div className="flex max-w-[620px] flex-col gap-4">
+              <Section title="运行诊断">
+                <DiagnosticsPanel />
+              </Section>
+              <Section title="本机备份与恢复">
+                <BackupPanel />
+              </Section>
               <Section title="聊天记录">
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -1382,18 +1045,16 @@ export function SettingsApp() {
                   >
                     打开完整记录
                   </button>
-                  <button type="button" className="cute-btn" onClick={() => void clearHistory()}>
-                    清空聊天记录
-                  </button>
                 </div>
+                <PrivacyPanel />
                 <p className="text-[11px] leading-relaxed text-[rgba(43,43,43,0.45)]">
-                  完整记录窗口支持单条删除、按轮清理；图片会随记录一起清理。
+                  完整记录支持单条删除、按轮清理和限时撤销。清理时保留其他会话引用的图片。
                 </p>
               </Section>
 
               <Section
                 title="运行环境"
-                note="首次启动会下载便携 Node / Bun / ffmpeg、FreeLLMAPI 和宠物素材，不需要系统全局安装；这里显示实际使用的路径。"
+                note="宠物素材、模型服务和制作工具可按需准备。这里显示实际使用的路径。"
               >
                 <div className="flex flex-col gap-1">
                   {(
@@ -1452,13 +1113,59 @@ export function SettingsApp() {
         </main>
       </div>
 
+      {closing && (
+        <div
+          role="dialog"
+          aria-label="未保存的偏好"
+          className="flex items-center gap-3 bg-amber-50 p-3"
+        >
+          <span>关闭前如何处理 {changes.length} 项偏好？</span>
+          <button
+            type="button"
+            className="cute-btn-primary"
+            onClick={async () => {
+              if (await onSave()) await close(true);
+            }}
+          >
+            保存并关闭
+          </button>
+          <button
+            type="button"
+            className="cute-btn"
+            onClick={() => {
+              setDraft(settings);
+              void close(true);
+            }}
+          >
+            放弃修改
+          </button>
+          <button type="button" className="cute-btn" onClick={() => setClosing(false)}>
+            继续编辑
+          </button>
+        </div>
+      )}
+      {dirty && (
+        <details className="shrink-0 bg-white/70 px-5 py-1 text-xs">
+          <summary className="cursor-pointer">查看待应用的 {changes.length} 项修改</summary>
+          <div className="max-h-28 overflow-y-auto">
+            {changes.map((c) => (
+              <div className="break-all py-1" key={c.path}>
+                {c.path} · {JSON.stringify(c.theirs)} → {JSON.stringify(c.mine)}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
       <footer className="flex h-[58px] shrink-0 items-center gap-3 border-t border-black/[0.07] bg-white/60 px-5">
         <span className="min-w-0 flex-1 truncate text-[12px] text-[rgba(43,43,43,0.55)]">
-          {status || error || `设置文件：%APPDATA%\\com.deskling.app\\settings.json`}
+          {error ||
+            (dirty ? '偏好尚未保存 · 模型和数据操作独立生效' : status) ||
+            `设置文件：%APPDATA%\\com.deskling.app\\settings.json`}
         </span>
         <button
           type="button"
           className="cute-btn"
+          hidden={!dirty}
           onClick={() => {
             setDraft(settings);
             setStatus('未保存的修改已撤销。');
@@ -1469,10 +1176,11 @@ export function SettingsApp() {
         <button
           type="button"
           className="cute-btn-primary"
-          disabled={saving}
+          hidden={!dirty}
+          disabled={saving || !dirty}
           onClick={() => void onSave()}
         >
-          {saving ? '保存中…' : '保存'}
+          {saving ? '保存中…' : `应用 ${changes.length} 项偏好`}
         </button>
       </footer>
     </div>

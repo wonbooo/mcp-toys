@@ -16,11 +16,15 @@ use tauri::{AppHandle, Manager};
 const KEYRING_SERVICE: &str = "deskling";
 const KEYRING_USER: &str = "ai-api-key";
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiSettings {
     pub base_url: String,
     pub model: String,
     pub temperature: f32,
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub credential: Option<String>,
 }
 
 impl Default for AiSettings {
@@ -30,6 +34,8 @@ impl Default for AiSettings {
             base_url: "http://127.0.0.1:3001/v1".into(),
             model: "auto".into(),
             temperature: 0.8,
+            revision: 0,
+            credential: None,
         }
     }
 }
@@ -68,6 +74,10 @@ impl TokenUsage {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub receipts: Vec<String>,
     pub role: String,
     pub content: String,
     pub ts: i64,
@@ -163,594 +173,25 @@ fn usage_from_value(value: &serde_json::Value) -> Option<TokenUsage> {
     })
 }
 
-pub(crate) fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("无法定位应用数据目录：{e}"))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
-    Ok(dir)
-}
-
-fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(data_dir(app)?.join("ai-settings.json"))
-}
-
-fn safe_history_pack(pack: &str) -> String {
-    let pack = pack.trim();
-    if !pack.is_empty()
-        && pack.len() <= 64
-        && pack
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
-    {
-        pack.to_string()
-    } else {
-        "lulu".to_string()
-    }
-}
-
-fn history_path(app: &AppHandle, pack: &str) -> Result<PathBuf, String> {
-    Ok(data_dir(app)?.join(format!("chat-{}.json", safe_history_pack(pack))))
-}
-
-fn legacy_history_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(data_dir(app)?.join("chat.json"))
-}
-
-/// 所有聊天历史文件（含旧的 chat.json），用于跨宠物保留图片。
-fn history_files(app: &AppHandle) -> Vec<PathBuf> {
-    let Ok(dir) = data_dir(app) else {
-        return Vec::new();
-    };
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            name.starts_with("chat") && name.ends_with(".json")
-        })
-        .map(|entry| entry.path())
-        .collect()
-}
-
-fn read_history_file(path: &Path) -> Option<Vec<ChatMessage>> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-}
-
-fn images_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = data_dir(app)?.join("images");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建图片目录失败：{e}"))?;
-    Ok(dir)
-}
-
-fn save_image(app: &AppHandle, data_url: &str, ts: i64, index: usize) -> Result<String, String> {
-    let (meta, encoded) = data_url
-        .split_once(";base64,")
-        .ok_or("图片不是 base64 data URL")?;
-    let subtype = meta
-        .strip_prefix("data:image/")
-        .ok_or("图片不是 data:image/*")?;
-    let ext = match subtype.to_ascii_lowercase().as_str() {
-        "jpeg" | "jpg" => "jpg",
-        "png" => "png",
-        "webp" => "webp",
-        "gif" => "gif",
-        _ => "png",
-    };
-    let bytes = STANDARD
-        .decode(encoded)
-        .map_err(|e| format!("图片解码失败：{e}"))?;
-    let name = format!("{ts}-{index}.{ext}");
-    std::fs::write(images_dir(app)?.join(&name), bytes)
-        .map_err(|e| format!("保存图片失败：{e}"))?;
-    Ok(format!("images/{name}"))
-}
-
-/// 读历史图片，返回 data URL 给前端缩略图。只允许文件名字符，拒绝路径逃逸。
-pub fn read_image(app: &AppHandle, name: &str) -> Result<String, String> {
-    let file = name.strip_prefix("images/").unwrap_or(name);
-    if file.is_empty() || file.contains('/') || file.contains('\\') || file.contains("..") {
-        return Err("非法图片名".into());
-    }
-    let path = data_dir(app)?.join("images").join(file);
-    let bytes = std::fs::read(&path).map_err(|e| format!("读取图片失败：{e}"))?;
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("png")
-        .to_ascii_lowercase();
-    let mime = match ext.as_str() {
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        _ => "image/png",
-    };
-    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
-}
-
-pub fn load_settings(app: &AppHandle) -> AiSettings {
-    let Ok(path) = settings_path(app) else {
-        return AiSettings::default();
-    };
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
-
-pub fn save_settings(app: &AppHandle, settings: &AiSettings) -> Result<(), String> {
-    let path = settings_path(app)?;
-    let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| format!("保存 AI 设置失败：{e}"))
-}
-
-pub fn load_history(app: &AppHandle, pack: &str) -> Vec<ChatMessage> {
-    let safe = safe_history_pack(pack);
-    if let Ok(path) = history_path(app, &safe) {
-        if let Some(history) = read_history_file(&path) {
-            return history;
-        }
-    }
-    // 旧版本只有一份 chat.json，首次按宠物读 Lulu 时迁移过来。
-    if safe == "lulu" {
-        if let Ok(path) = legacy_history_path(app) {
-            if let Some(history) = read_history_file(&path) {
-                return history;
-            }
-        }
-    }
-    Vec::new()
-}
-
-fn save_history(app: &AppHandle, pack: &str, history: &[ChatMessage]) -> Result<(), String> {
-    let safe = safe_history_pack(pack);
-    let path = history_path(app, &safe)?;
-    let text = serde_json::to_string_pretty(history).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| format!("保存聊天记录失败：{e}"))?;
-    if safe == "lulu" {
-        if let Ok(legacy) = legacy_history_path(app) {
-            let _ = std::fs::remove_file(legacy);
-        }
-    }
-    Ok(())
-}
-
-/// 历史窗口删除/清轮后落盘；图片清理与保存一起做，避免留下孤儿文件。
-pub fn save_history_public(
-    app: &AppHandle,
-    pack: &str,
-    history: &[ChatMessage],
-) -> Result<(), String> {
-    save_history(app, pack, history)
-}
-
-pub fn prune_images_public(app: &AppHandle) {
-    prune_all_images(app);
-}
-
-pub fn clear_history(app: &AppHandle, pack: &str) -> Result<(), String> {
-    let safe = safe_history_pack(pack);
-    save_history(app, &safe, &[])?;
-    if safe == "lulu" {
-        if let Ok(legacy) = legacy_history_path(app) {
-            let _ = std::fs::remove_file(legacy);
-        }
-    }
-    prune_all_images(app);
-    Ok(())
-}
-
-/// 设置页的「清空全部聊天记录」：删除所有宠物历史和图片。
-pub fn clear_all_histories(app: &AppHandle) -> Result<(), String> {
-    for path in history_files(app) {
-        let _ = std::fs::remove_file(path);
-    }
-    prune_all_images(app);
-    Ok(())
-}
-
-/// 删除没有被任何宠物历史引用的图片文件。
-fn prune_all_images(app: &AppHandle) {
-    let mut keep: HashSet<String> = HashSet::new();
-    for path in history_files(app) {
-        if let Some(history) = read_history_file(&path) {
-            for message in history {
-                keep.extend(message.images.iter().cloned());
-            }
-        }
-    }
-    let Ok(dir) = images_dir(app) else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let Some(name) = file_name.to_str() else {
-            continue;
-        };
-        let relative = format!("images/{name}");
-        if !keep.contains(&relative) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-}
-
-fn key_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|e| format!("凭据存储不可用：{e}"))
-}
-
-pub fn get_api_key() -> Option<String> {
-    key_entry().ok()?.get_password().ok()
-}
-
-pub fn set_api_key(key: &str) -> Result<(), String> {
-    let entry = key_entry()?;
-    if key.trim().is_empty() {
-        match entry.delete_credential() {
-            Ok(()) => Ok(()),
-            Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(format!("删除 API Key 失败：{e}")),
-        }
-    } else {
-        entry
-            .set_password(key.trim())
-            .map_err(|e| format!("保存 API Key 失败：{e}"))
-    }
-}
-
-pub fn has_api_key() -> bool {
-    get_api_key().is_some()
-}
-
-fn is_local(url: &str) -> bool {
-    url.contains("127.0.0.1") || url.contains("localhost") || url.contains("[::1]")
-}
-
-/// 是否是内置 FreeLLMAPI 的地址：这种情况下 Key 从 sidecar 的 SQLite 读，不要求用户填。
-pub fn is_freellmapi_base(url: &str) -> bool {
-    let url = url.trim().to_ascii_lowercase();
-    (url.contains("127.0.0.1:3001") || url.contains("localhost:3001")) && url.contains("/v1")
-}
-
-/// 内置地址优先用 sidecar 的统一 Key；其他地址仍走凭据管理器。
-fn resolve_key(settings: &AiSettings, embedded_key: Option<String>) -> Option<String> {
-    if is_freellmapi_base(&settings.base_url) {
-        embedded_key.or_else(get_api_key)
-    } else {
-        get_api_key()
-    }
-}
-
-fn missing_key_message(settings: &AiSettings) -> String {
-    if is_freellmapi_base(&settings.base_url) {
-        "内置 FreeLLMAPI 还没就绪，请稍等几秒再试。".to_string()
-    } else {
-        "还没有设置 API Key。点聊天面板右上角的齿轮填一个。".to_string()
-    }
-}
-
-/// 测试连接：拉模型列表并报数量。
-pub async fn test(app: &AppHandle, embedded_key: Option<String>) -> Result<String, String> {
-    let models = list_models(app, embedded_key).await?;
-    Ok(format!("连接成功，{} 个模型可用", models.len()))
-}
-
-/// GET {base}/models，返回模型 id 列表。
-pub async fn list_models(
-    app: &AppHandle,
-    embedded_key: Option<String>,
-) -> Result<Vec<String>, String> {
-    let settings = load_settings(app);
-    let key = resolve_key(&settings, embedded_key);
-    if key.is_none() && is_freellmapi_base(&settings.base_url) {
-        return Err(missing_key_message(&settings));
-    }
-    if key.is_none() && !is_local(&settings.base_url) {
-        return Err("还没有设置 API Key。".into());
-    }
-    let url = format!("{}/models", settings.base_url.trim_end_matches('/'));
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("HTTP 客户端创建失败：{e}"))?;
-    let mut request = client.get(&url);
-    if let Some(key) = key.as_ref() {
-        request = request.bearer_auth(key);
-    }
-    let response = request.send().await.map_err(|e| format!("连接失败：{e}"))?;
-    let status = response.status();
-    if !status.is_success() {
-        let text = response.text().await.unwrap_or_default();
-        let snippet: String = text.chars().take(200).collect();
-        return Err(format!("{status}：{snippet}"));
-    }
-    let value: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|e| format!("解析模型列表失败：{e}"))?;
-    let models = value["data"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item["id"].as_str().map(|id| id.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok(models)
-}
-
-/// AI 碎碎念：一次短请求，不进聊天历史、不流式；失败由前端回落到配置台词。
-pub async fn mutter(
-    app: &AppHandle,
-    system: String,
-    context: String,
-    embedded_key: Option<String>,
-) -> Result<String, String> {
-    let settings = load_settings(app);
-    let key = resolve_key(&settings, embedded_key);
-    if key.is_none() && is_freellmapi_base(&settings.base_url) {
-        return Err(missing_key_message(&settings));
-    }
-    if key.is_none() && !is_local(&settings.base_url) {
-        return Err("还没有设置 API Key。".into());
-    }
-    let body = serde_json::json!({
-        "model": &settings.model,
-        "messages": [
-            { "role": "system", "content": &system },
-            { "role": "user", "content": format!(
-                "{context}\n请只说一句碎片化的碎碎念，像宠物自言自语，不超过 30 个汉字；不要解释、不要引号、不要动作/表情标记。"
-            ) }
-        ],
-        "stream": false,
-        "temperature": 0.95,
-        "max_tokens": 80,
-    });
-    let url = format!(
-        "{}/chat/completions",
-        settings.base_url.trim_end_matches('/')
-    );
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("HTTP 客户端创建失败：{e}"))?;
-    let mut request = client.post(&url).json(&body);
-    if let Some(key) = key.as_ref() {
-        request = request.bearer_auth(key);
-    }
-    let response = request
-        .send()
-        .await
-        .map_err(|e| format!("碎碎念请求失败：{e}"))?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "AI 返回 {status}：{}",
-            text.chars().take(200).collect::<String>()
+#[cfg(test)]
+mod workflow_tests {
+    #[test]
+    fn embedded_service_has_exact_address() {
+        assert!(super::is_freellmapi_base("http://127.0.0.1:3001/v1"));
+        assert!(!super::is_freellmapi_base(
+            "https://example.com/localhost:3001/v1"
         ));
+        assert!(super::checked_url("https://user:pw@example.com").is_err());
     }
-    let value: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|e| format!("解析碎碎念失败：{e}"))?;
-    let text = value["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if text.is_empty() {
-        return Err("AI 没有返回碎碎念".into());
-    }
-    let clean = sanitize_mutter(&text).ok_or_else(|| "AI 碎碎念格式不合适".to_string())?;
-    Ok(clean)
 }
 
-/// 小模型偶尔会把提示词复述出来；只接受带中文、没有明显英文指令痕迹的短句。
-fn sanitize_mutter(text: &str) -> Option<String> {
-    let trimmed = text
-        .trim()
-        .trim_matches(['"', '\'', '“', '”', '‘', '’', '「', '」', '『', '』'])
-        .trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let total = trimmed.chars().count();
-    if total > 60 {
-        return None;
-    }
-    let cjk = trimmed
-        .chars()
-        .filter(|c| {
-            let code = *c as u32;
-            (0x3400..=0x4DBF).contains(&code) || (0x4E00..=0x9FFF).contains(&code)
-        })
-        .count();
-    if cjk == 0 {
-        return None;
-    }
-    let ascii_letters = trimmed.chars().filter(|c| c.is_ascii_alphabetic()).count();
-    if ascii_letters > cjk.saturating_mul(2) + 6 {
-        return None;
-    }
-    let lower = trimmed.to_lowercase();
-    for marker in [
-        "sentence",
-        "mutter",
-        "character",
-        "instruction",
-        "output",
-        "respond",
-        "chinese",
-        "no quotes",
-        "explanation",
-        "assistant",
-    ] {
-        if lower.contains(marker) {
-            return None;
-        }
-    }
-    Some(trimmed.chars().take(60).collect())
-}
-
-#[derive(Default, Clone)]
-struct ToolCallAccum {
-    id: String,
-    name: String,
-    arguments: String,
-}
-
-struct RoundResult {
-    text: String,
-    tool_calls: Vec<ToolCallAccum>,
-    usage: Option<TokenUsage>,
-    cancelled: bool,
-}
-
-/// 跑一轮流式请求：文本边收边发，工具调用分片累积。
-async fn stream_round(
-    client: &reqwest::Client,
-    url: &str,
-    key: Option<&str>,
-    body: &serde_json::Value,
-    on_event: &Channel<AiEvent>,
-    cancel: &Arc<AtomicBool>,
-) -> Result<RoundResult, String> {
-    let mut request = client.post(url).json(body);
-    if let Some(key) = key {
-        request = request.bearer_auth(key);
-    }
-    let response = request
-        .send()
-        .await
-        .map_err(|e| format!("AI 请求失败：{e}"))?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        let snippet: String = text.chars().take(500).collect();
-        return Err(format!("AI 返回 {status}：{snippet}"));
-    }
-
-    let mut stream = response.bytes_stream();
-    let mut buffer = String::new();
-    let mut text = String::new();
-    let mut tool_calls: BTreeMap<usize, ToolCallAccum> = BTreeMap::new();
-    let mut usage: Option<TokenUsage> = None;
-    let mut cancelled = false;
-    let mut finished = false;
-
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            cancelled = true;
-            break;
-        }
-        match tokio::time::timeout(Duration::from_millis(200), stream.next()).await {
-            Ok(Some(chunk)) => {
-                let chunk = chunk.map_err(|e| format!("读取 AI 流失败：{e}"))?;
-                buffer.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(pos) = buffer.find('\n') {
-                    let line = buffer[..pos].trim_end_matches('\r').to_string();
-                    buffer.drain(..=pos);
-                    let Some(data) = line.strip_prefix("data:") else {
-                        continue;
-                    };
-                    let data = data.trim();
-                    if data.is_empty() {
-                        continue;
-                    }
-                    if data == "[DONE]" {
-                        finished = true;
-                        break;
-                    }
-                    let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
-                        continue;
-                    };
-                    if let Some(next) = usage_from_value(&value["usage"]) {
-                        usage = Some(next);
-                    }
-                    let Some(choice) = value["choices"].get(0) else {
-                        continue;
-                    };
-                    if let Some(parts) = choice["delta"]["tool_calls"].as_array() {
-                        for part in parts {
-                            let index = part["index"].as_u64().unwrap_or(0) as usize;
-                            let entry = tool_calls.entry(index).or_default();
-                            if let Some(id) = part["id"].as_str() {
-                                if !id.is_empty() {
-                                    entry.id = id.to_string();
-                                }
-                            }
-                            if let Some(name) = part["function"]["name"].as_str() {
-                                if !name.is_empty() {
-                                    entry.name.push_str(name);
-                                }
-                            }
-                            if let Some(arguments) = part["function"]["arguments"].as_str() {
-                                entry.arguments.push_str(arguments);
-                            } else if let Some(arguments) =
-                                part["function"]["arguments"].as_object()
-                            {
-                                entry.arguments.push_str(
-                                    &serde_json::Value::Object(arguments.clone()).to_string(),
-                                );
-                            }
-                        }
-                    }
-                    // 少数兼容实现不发分片，直接给完整 message.tool_calls。
-                    if let Some(parts) = choice["message"]["tool_calls"].as_array() {
-                        for (index, part) in parts.iter().enumerate() {
-                            let entry = tool_calls.entry(index).or_default();
-                            if let Some(id) = part["id"].as_str() {
-                                entry.id = id.to_string();
-                            }
-                            if let Some(name) = part["function"]["name"].as_str() {
-                                entry.name = name.to_string();
-                            }
-                            if let Some(arguments) = part["function"]["arguments"].as_str() {
-                                entry.arguments = arguments.to_string();
-                            }
-                        }
-                    }
-                    let delta = choice["delta"]["content"]
-                        .as_str()
-                        .or_else(|| choice["message"]["content"].as_str());
-                    if let Some(delta) = delta {
-                        if !delta.is_empty() {
-                            text.push_str(delta);
-                            let _ = on_event.send(AiEvent::Delta {
-                                text: delta.to_string(),
-                            });
-                        }
-                    }
-                }
-            }
-            Ok(None) => break,
-            Err(_) => continue,
-        }
-        if finished {
-            break;
-        }
-    }
-
-    Ok(RoundResult {
-        text,
-        tool_calls: tool_calls.into_values().collect(),
-        usage,
-        cancelled,
-    })
-}
-
+mod history;
+mod model;
+mod stream;
+mod tool_calls;
+pub use history::*;
+pub use model::*;
+use stream::stream_round;
 /// 流式对话：delta 走 Channel，最终文本落历史并返回。`cancel` 置位时保留已收到的部分。
 pub async fn chat(
     app: &AppHandle,
@@ -763,10 +204,12 @@ pub async fn chat(
     history_images: bool,
     max_history_images: usize,
     tools_enabled: bool,
+    allowed_tools: Vec<String>,
     embedded_key: Option<String>,
     cancel: Arc<AtomicBool>,
+    preview_revision: Option<String>,
+    model_revision: Option<u64>,
 ) -> Result<ChatResult, String> {
-    cancel.store(false, Ordering::Relaxed);
     if images.len() > 4 {
         return Err("一次最多 4 张图片".into());
     }
@@ -781,48 +224,30 @@ pub async fn chat(
         return Err("图片总量太大（base64 上限约 12MB）".into());
     }
     let settings = load_settings(app);
+    if model_revision.is_some_and(|v| v != settings.revision) {
+        return Err("模型已切换，请重新查看发送内容".into());
+    }
     let key = resolve_key(&settings, embedded_key);
-    if key.is_none() && is_freellmapi_base(&settings.base_url) {
-        let message = missing_key_message(&settings);
+    if let Err(message) = model::authorize(&settings, &key) {
         let _ = on_event.send(AiEvent::Error {
             message: message.clone(),
         });
         return Err(message);
     }
-    if key.is_none() && !is_local(&settings.base_url) {
-        let message = "还没有设置 API Key。点聊天面板右上角的齿轮填一个。".to_string();
-        let _ = on_event.send(AiEvent::Error {
-            message: message.clone(),
-        });
-        return Err(message);
-    }
-
-    let mut history = load_history(app, pack);
+    let (history, generation) = {
+        let _guard = HISTORY_LOCK.lock().map_err(|e| e.to_string())?;
+        let rows = load_history(app, pack)?;
+        if preview_revision.is_some_and(|expected| revision(pack, &rows) != expected) {
+            return Err("会话已变化，请重新预览".into());
+        }
+        (rows, history::register(pack, &cancel))
+    };
     let mut messages = vec![serde_json::json!({
         "role": "system",
         "content": &system,
     })];
-    let keep = memory_rounds.max(1) * 2;
-    let start = history.len().saturating_sub(keep);
-
-    // 后续轮次带历史图片：只取最近几条带图的用户消息，且受张数预算限制。
-    let mut image_slots = if history_images {
-        max_history_images.min(8) as usize
-    } else {
-        0
-    };
-    let mut with_images = HashSet::new();
-    if image_slots > 0 {
-        for index in (start..history.len()).rev() {
-            if history[index].role == "user" && !history[index].images.is_empty() {
-                with_images.insert(index);
-                image_slots = image_slots.saturating_sub(history[index].images.len().max(1));
-                if image_slots == 0 {
-                    break;
-                }
-            }
-        }
-    }
+    let (start, with_images) =
+        history_selection(&history, memory_rounds, history_images, max_history_images);
 
     let mut prompt_chars = String::new();
     prompt_chars.push_str(&system);
@@ -832,9 +257,9 @@ pub async fn chat(
         let item = &history[index];
         prompt_chars.push_str(&item.content);
         let mut content = serde_json::json!(&item.content);
-        if with_images.contains(&index) {
+        if let Some(limit) = with_images.get(&index) {
             let mut parts = vec![serde_json::json!({ "type": "text", "text": &item.content })];
-            for name in &item.images {
+            for name in item.images.iter().take(*limit) {
                 if let Ok(url) = read_image(app, name) {
                     if url.len() <= 4 * 1024 * 1024 {
                         parts.push(serde_json::json!({
@@ -895,7 +320,16 @@ pub async fn chat(
     let mut cancelled = false;
     let max_rounds = 4usize;
 
-    for round_index in 0..max_rounds {
+    let mut receipts = Vec::new();
+    let request_id = rand::random::<u64>();
+    let mut done_calls: BTreeMap<String, String> = BTreeMap::new();
+    let mut round_index = 0;
+    while round_index < max_rounds {
+        history::ensure_current(pack, generation)?;
+        if cancel.load(Ordering::Acquire) {
+            cancelled = true;
+            break;
+        }
         let mut body = serde_json::json!({
             "model": &settings.model,
             "messages": &messages,
@@ -906,7 +340,15 @@ pub async fn chat(
             body["stream_options"] = serde_json::json!({ "include_usage": true });
         }
         if tools_active {
-            body["tools"] = crate::tools::definitions();
+            let mut definitions = crate::tools::definitions();
+            if let Some(list) = definitions.as_array_mut() {
+                list.retain(|item| {
+                    allowed_tools
+                        .iter()
+                        .any(|n| n == item["function"]["name"].as_str().unwrap_or_default())
+                });
+            }
+            body["tools"] = definitions;
             body["tool_choice"] = serde_json::json!("auto");
         }
 
@@ -919,18 +361,11 @@ pub async fn chat(
                         && (lower.contains("stream_options") || lower.contains("include_usage"))
                     {
                         include_stream_usage = false;
-                        // 不占用一次模型轮次：换请求体重来。
-                        if round_index == 0 {
-                            // 重新进入同一轮
-                        }
                         continue;
                     }
                     if tools_active
                         && !retried_without_tools
-                        && (lower.contains("tool")
-                            || lower.contains("function")
-                            || lower.contains("400")
-                            || lower.contains("422"))
+                        && (lower.contains("tool") || lower.contains("function"))
                     {
                         tools_active = false;
                         retried_without_tools = true;
@@ -939,10 +374,17 @@ pub async fn chat(
                     let _ = on_event.send(AiEvent::Error {
                         message: error.clone(),
                     });
+                    if todos_changed {
+                        all_text.push_str(&format!(
+                            "操作已生效，后续回复失败 {error}。请查阅操作回执，无需重复执行。"
+                        ));
+                        break;
+                    }
                     return Err(error);
                 }
             };
 
+        round_index += 1;
         if let Some(next) = round.usage {
             if usage.total_tokens == 0 && usage.prompt_tokens == 0 && usage.completion_tokens == 0 {
                 usage = next;
@@ -958,41 +400,11 @@ pub async fn chat(
         if round.tool_calls.is_empty() {
             break;
         }
-        if round_index + 1 >= max_rounds {
+        if round_index >= max_rounds {
             break;
         }
 
-        let mut prepared = Vec::new();
-        for (index, call) in round.tool_calls.iter().enumerate() {
-            let id = if call.id.trim().is_empty() {
-                format!("call_{round_index}_{index}")
-            } else {
-                call.id.clone()
-            };
-            let name = if call.name.trim().is_empty() {
-                "unknown".to_string()
-            } else {
-                call.name.trim().to_string()
-            };
-            let raw = if call.arguments.trim().is_empty() {
-                "{}".to_string()
-            } else {
-                call.arguments.clone()
-            };
-            let args = serde_json::from_str::<serde_json::Value>(&raw)
-                .unwrap_or_else(|_| serde_json::json!({}));
-            prepared.push((id, name, raw, args));
-        }
-        let tool_calls_json: Vec<serde_json::Value> = prepared
-            .iter()
-            .map(|(id, name, raw, _)| {
-                serde_json::json!({
-                    "id": id,
-                    "type": "function",
-                    "function": { "name": name, "arguments": raw }
-                })
-            })
-            .collect();
+        let (prepared, tool_calls_json) = tool_calls::prepare(&round.tool_calls, round_index);
         messages.push(serde_json::json!({
             "role": "assistant",
             "content": round.text,
@@ -1000,13 +412,29 @@ pub async fn chat(
         }));
 
         for (id, name, raw, args) in prepared {
+            if let Some(content) = done_calls.get(&id) {
+                messages
+                    .push(serde_json::json!({"role":"tool","tool_call_id":id,"content":content}));
+                continue;
+            }
             let detail: String = raw.chars().take(300).collect();
             let _ = on_event.send(AiEvent::Tool {
                 name: name.clone(),
                 state: "call".into(),
                 detail,
             });
-            let outcome = crate::tools::execute(app, &name, &args).await;
+            if !tools_active || !allowed_tools.contains(&name) {
+                return Err(format!("本次未授权工具 {name}"));
+            }
+            history::ensure_current(pack, generation)?;
+            if cancel.load(Ordering::Acquire) {
+                cancelled = true;
+                break;
+            }
+            let outcome = crate::tools::execute(app, &name, &args, || {
+                cancel.load(Ordering::Acquire) || history::ensure_current(pack, generation).is_err()
+            })
+            .await;
             if outcome.todos_changed {
                 todos_changed = true;
             }
@@ -1014,7 +442,15 @@ pub async fn chat(
                 effects.push_str(&effect);
             }
             let content = serde_json::to_string(&outcome.content).unwrap_or_else(|_| "{}".into());
-            let summary: String = content.chars().take(600).collect();
+            done_calls.insert(id.clone(), content.clone());
+            let summary: String = if outcome.todos_changed {
+                content.clone()
+            } else {
+                content.chars().take(600).collect()
+            };
+            if outcome.todos_changed {
+                receipts.push(format!("请求 {request_id} · 操作 {id} · {name} {summary}"));
+            }
             let _ = on_event.send(AiEvent::Tool {
                 name: name.clone(),
                 state: "done".into(),
@@ -1028,6 +464,9 @@ pub async fn chat(
         }
     }
 
+    if todos_changed && all_text.trim().is_empty() {
+        all_text.push_str("待办操作已生效，请查看回执。")
+    }
     let full = format!("{all_text}{effects}");
     if full.trim().is_empty() && !cancelled {
         let message = "AI 没有返回内容".to_string();
@@ -1037,6 +476,9 @@ pub async fn chat(
         return Err(message);
     }
 
+    let _lock = HISTORY_LOCK.lock().map_err(|e| e.to_string())?;
+    history::ensure_current(pack, generation)?;
+    let mut history = load_history(app, pack)?;
     let user_ts = now_ms();
     let mut stored_images = Vec::new();
     for (index, image) in images.iter().enumerate() {
@@ -1062,6 +504,8 @@ pub async fn chat(
         }
     }
     history.push(ChatMessage {
+        id: format!("u-{user_ts}-{}", rand::random::<u64>()),
+        receipts: Vec::new(),
         role: "user".into(),
         content: message,
         ts: user_ts,
@@ -1074,6 +518,8 @@ pub async fn chat(
         full.clone()
     };
     history.push(ChatMessage {
+        id: format!("a-{user_ts}-{}", rand::random::<u64>()),
+        receipts,
         role: "assistant".into(),
         content: assistant_text,
         ts: now_ms(),
@@ -1085,7 +531,7 @@ pub async fn chat(
         history.drain(..drop);
     }
     save_history(app, pack, &history)?;
-    prune_all_images(app);
+    prune_images_public(app);
 
     let _ = on_event.send(AiEvent::Done { text: full.clone() });
     Ok(ChatResult {

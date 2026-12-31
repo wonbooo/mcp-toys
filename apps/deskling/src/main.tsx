@@ -1,10 +1,7 @@
 import { createRoot } from 'react-dom/client';
+import { registerDiagnostics } from './diagnostics';
 import '@fontsource/zcool-qingke-huangyou/400.css';
 import './index.css';
-import { App } from './App';
-import { HistoryApp } from './history/HistoryApp';
-import { SettingsApp } from './settings/SettingsApp';
-import { SetupApp } from './setup/SetupApp';
 import { registerVoiceProviders } from './voice/register';
 
 const root = document.getElementById('root');
@@ -26,17 +23,30 @@ async function boot(): Promise<void> {
       view = 'pet';
     }
   }
-  createRoot(root!).render(
-    view === 'settings' ? (
-      <SettingsApp />
-    ) : view === 'history' ? (
-      <HistoryApp />
-    ) : view === 'setup' ? (
-      <SetupApp />
-    ) : (
-      <App windowLabel={view ?? 'pet'} />
-    ),
-  );
+  if (isTauri) registerDiagnostics(view ?? 'pet');
+  const Root = createRoot(root as HTMLElement);
+  if (view === 'chat') {
+    const { ChatWindow } = await import('./ui/chat/ChatWindow');
+    Root.render(<ChatWindow />);
+    return;
+  }
+  if (view === 'settings') {
+    const { SettingsApp } = await import('./settings/SettingsApp');
+    Root.render(<SettingsApp />);
+    return;
+  }
+  if (view === 'history') {
+    const { HistoryApp } = await import('./history/HistoryApp');
+    Root.render(<HistoryApp />);
+    return;
+  }
+  if (view === 'setup') {
+    const { SetupApp } = await import('./setup/SetupApp');
+    Root.render(<SetupApp />);
+    return;
+  }
+  const { App } = await import('./App');
+  Root.render(<App windowLabel={view ?? 'pet'} />);
 }
 
 void boot();

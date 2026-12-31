@@ -1,4 +1,4 @@
-import { type RefObject, useState } from 'react';
+import { type RefObject, useEffect, useState } from 'react';
 import type { AlertStore } from '../../market/alerts';
 import type { MarketQuote } from '../../market/biquote';
 import type { StockEntry } from '../../stocks/model';
@@ -54,6 +54,12 @@ export function MarketFloat({
   panelRef: RefObject<HTMLDivElement | null>;
 }) {
   const [tab, setTab] = useState<Tab>(readTab);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const fn = (event: Event) => setError((event as CustomEvent<string>).detail);
+    window.addEventListener('deskling:market-error', fn);
+    return () => window.removeEventListener('deskling:market-error', fn);
+  }, []);
   const choose = (next: Tab): void => {
     setTab(next);
     saveTab(next);
@@ -71,6 +77,11 @@ export function MarketFloat({
       role="dialog"
       aria-label="行情"
     >
+      {error && (
+        <button type="button" className="text-xs text-red-700" onClick={() => setError('')}>
+          保存失败 · {error} ×
+        </button>
+      )}
       <div className="flex h-[34px] shrink-0 items-center gap-2.5 border-b border-black/[0.07] px-4">
         <span className="text-[15px] font-semibold text-[#2b2b2b]">行情</span>
         <div className="flex items-center gap-0.5">

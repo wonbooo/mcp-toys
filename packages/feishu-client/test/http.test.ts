@@ -9,7 +9,7 @@ function config(overrides: Partial<FeishuClientConfig> & { baseUrl: string }): F
   return {
     tokenMode: "tenant",
     timeoutMs: 5_000,
-    oauthRedirectUri: "http://localhost:3001/callback",
+    oauthRedirectUri: "http://localhost:17341/callback",
     oauthTokenUrl: "https://open.feishu.cn/open-apis/authen/v2/oauth/token",
     authUrl: "https://accounts.feishu.cn/open-apis/authen/v1/authorize",
     ...overrides,
@@ -148,6 +148,56 @@ describe("FeishuHttpClient", () => {
   });
 });
 
+test("200 HTML、空对象及字符串 code 不能冒充业务成功", async () => {
+  const mock = startMock(
+    new Map<string, Route>([
+      ["/html", () => new Response("<html>login</html>")],
+      ["/invalid", () => Response.json({ code: "0" })],
+      ["/empty", () => Response.json({})],
+    ]),
+  );
+  try {
+    const api = new FeishuHttpClient(
+      config({ baseUrl: mock.baseUrl, tokenMode: "user", userAccessToken: "static" }),
+    );
+    for (const path of ["/html", "/invalid", "/empty"])
+      await expect(api.get(path)).rejects.toThrow();
+  } finally {
+    mock.server.stop(true);
+  }
+});
+test("固定用户令牌失效不重复发送，权限不足不触发续期", async () => {
+  let calls = 0;
+  const mock = startMock(
+    new Map<string, Route>([
+      [
+        "/auth",
+        () => {
+          calls++;
+          return new Response("expired", { status: 401 });
+        },
+      ],
+      [
+        "/scope",
+        () => {
+          calls++;
+          return Response.json({ code: 99991672, msg: "scope" });
+        },
+      ],
+    ]),
+  );
+  try {
+    const api = new FeishuHttpClient(
+      config({ baseUrl: mock.baseUrl, tokenMode: "auto", userAccessToken: "static" }),
+    );
+    await expect(api.post("/auth", {})).rejects.toThrow();
+    await expect(api.get("/scope")).rejects.toThrow();
+    expect(calls).toBe(2);
+  } finally {
+    mock.server.stop(true);
+  }
+});
+
 describe("loadClientConfig", () => {
   test("uses defaults and accepts app credentials", () => {
     const loaded = loadClientConfig({
@@ -156,7 +206,7 @@ describe("loadClientConfig", () => {
     });
     expect(loaded.baseUrl).toBe("https://open.feishu.cn");
     expect(loaded.tokenMode).toBe("auto");
-    expect(loaded.oauthRedirectUri).toBe("http://localhost:3001/callback");
+    expect(loaded.oauthRedirectUri).toBe("http://localhost:17341/callback");
   });
 
   test("rejects incomplete credentials", () => {

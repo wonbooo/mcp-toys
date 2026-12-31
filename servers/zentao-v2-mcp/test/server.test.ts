@@ -151,8 +151,17 @@ test("registers read-only tools and returns normalized data", async () => {
 
     const tools = await client.listTools();
     expect(tools.tools.map((tool) => tool.name).sort()).toEqual([
+      "zentao_activate_bug",
+      "zentao_activate_task",
       "zentao_api_read",
       "zentao_api_write",
+      "zentao_assign_bug",
+      "zentao_assign_task",
+      "zentao_close_bug",
+      "zentao_close_task",
+      "zentao_create_bug",
+      "zentao_create_task",
+      "zentao_finish_task",
       "zentao_get_bug",
       "zentao_get_task",
       "zentao_list_endpoints",
@@ -161,7 +170,13 @@ test("registers read-only tools and returns normalized data", async () => {
       "zentao_list_my_tasks",
       "zentao_list_products",
       "zentao_list_projects",
+      "zentao_resolve_bug",
+      "zentao_start_task",
+      "zentao_update_bug",
+      "zentao_update_progress",
+      "zentao_update_task",
       "zentao_whoami",
+      "zentao_work_overview",
     ]);
 
     const whoami = JSON.parse(
@@ -288,14 +303,32 @@ test("gates writes behind ZENTAO_ENABLE_WRITE and confirm", async () => {
   try {
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
+    for (const body of [{ title: "x" }, { productID: 1, title: "x", openedBuild: "trunk" }]) {
+      const invalid = await client.callTool({
+        name: "zentao_api_write",
+        arguments: { endpoint: "bugs.create", body },
+      });
+      expect(invalid.isError).toBe(true);
+    }
+    const sensitive = await client.callTool({
+      name: "zentao_api_write",
+      arguments: {
+        endpoint: "bugs.create",
+        body: { productID: 1, openedBuild: ["trunk"], title: "x", password: "hide-me" },
+      },
+    });
+    expect(JSON.stringify(sensitive)).not.toContain("hide-me");
     const dryRun = JSON.parse(
       textOf(
         await client.callTool({
           name: "zentao_api_write",
-          arguments: { endpoint: "bugs.create", body: { title: "x" } },
+          arguments: {
+            endpoint: "bugs.create",
+            body: { title: "x", productID: 1, openedBuild: ["trunk"] },
+          },
         }),
       ),
-    ) as { dryRun: boolean; path: string };
+    ) as { dryRun: boolean; previewId: string; path: string };
     expect(dryRun.dryRun).toBe(true);
     expect(dryRun.path).toBe("/bugs");
     expect(writeCalls).toBe(0);
@@ -304,7 +337,12 @@ test("gates writes behind ZENTAO_ENABLE_WRITE and confirm", async () => {
       textOf(
         await client.callTool({
           name: "zentao_api_write",
-          arguments: { endpoint: "bugs.create", body: { title: "x" }, confirm: true },
+          arguments: {
+            endpoint: "bugs.create",
+            body: { title: "x", productID: 1, openedBuild: ["trunk"] },
+            previewId: dryRun.previewId,
+            confirm: true,
+          },
         }),
       ),
     ) as { data: { id?: string } };
@@ -325,3 +363,77 @@ function textOf(result: unknown): string {
   }
   return block.text;
 }
+
+test("解决 Bug 时目标变化使旧预览失效，重新确认后回读远端状态", async () => {
+  const map = new Map(routes);
+  let writes = 0,
+    status = "active",
+    title = "旧标题";
+  map.set("/bugs/9", () =>
+    Response.json({
+      status: "success",
+      bug: {
+        id: "9",
+        title,
+        status,
+        assignedTo: "me",
+        resolution: status === "resolved" ? "fixed" : "",
+      },
+    }),
+  );
+  map.set("/bugs/9/resolve", async (_url, req) => {
+    const body = (await req.json()) as { resolution: string };
+    if (body.resolution !== "fixed") return Response.json({ status: "fail" });
+    writes++;
+    status = "resolved";
+    return Response.json({ status: "success", id: 9 });
+  });
+  const mock = startMock(map);
+  const domain = new ZentaoDomain(
+    new ZentaoClient({
+      baseUrl: mock.baseUrl,
+      token: "test",
+      account: "me",
+      webUrl: "https://test.example",
+      timeoutMs: 5000,
+      concurrency: 2,
+    }),
+  );
+  const server = createServer(domain, { enableWrite: true });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "zentao-workflow", version: "1" });
+  const resolve = async (previewId?: unknown) =>
+    client.callTool({
+      name: "zentao_resolve_bug",
+      arguments: { id: 9, resolution: "fixed", previewId, confirm: !!previewId },
+    });
+  try {
+    await Promise.all([server.connect(b), client.connect(a)]);
+    const first = await resolve();
+    expect(first.structuredContent).toMatchObject({
+      expectedStatus: "resolved",
+      before: { title },
+    });
+    title = "远程修改";
+    expect(
+      (await resolve((first.structuredContent as Record<string, unknown>).previewId)).isError,
+    ).toBe(true);
+    expect(writes).toBe(0);
+    const next = await resolve();
+    const result = await resolve((next.structuredContent as Record<string, unknown>).previewId);
+    expect(result.structuredContent).toMatchObject({
+      after: { status: "resolved", title },
+      partial: false,
+    });
+    expect(writes).toBe(1);
+    const view = await client.callTool({
+      name: "zentao_work_overview",
+      arguments: { date: "2026-12-24" },
+    });
+    expect(view.structuredContent).toMatchObject({ day: "2026-12-24", timezone: "Asia/Shanghai" });
+  } finally {
+    await client.close();
+    await server.close();
+    mock.server.stop(true);
+  }
+});

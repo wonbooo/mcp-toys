@@ -2,7 +2,7 @@
 
 禅道 v2 API 的 MCP server。用 Bun + TypeScript 编写，默认走 stdio，可直接接入 Claude Code、Cursor、VS Code 等 MCP 客户端。
 
-默认只读；设置 `ZENTAO_ENABLE_WRITE=1` 后开放全部写操作，且每次写调用都要显式传 `confirm=true`。底层客户端在 [`packages/zentao-client`](../../packages/zentao-client/README.md)，可以被 CLI 或其他代码直接复用。
+默认只读。开启 `ZENTAO_ENABLE_WRITE=1` 后，远端写入仍需两步确认。底层客户端在 [`packages/zentao-client`](../../packages/zentao-client/README.md)，可以被 CLI 或其他代码直接复用。
 
 ## 工具
 
@@ -19,19 +19,30 @@
 | `zentao_list_my_bugs`    | 列出与当前账号相关的 Bug（本地按账号过滤）               |
 | `zentao_get_bug`         | Bug 详情，含最近 5 条操作记录                            |
 
+### 工作流工具
+
+- `zentao_work_overview` 汇总任务和 Bug，查看待处理、全部和已完成视图时需结合范围、分页、失败提示和完成者信息判断。服务先按日期对本次已扫描的任务分组，再对各组独立分页。`groups` 返回每组当前页，`groupPages` 返回各组总数与续页信息。`refresh: true` 可更新范围缓存。
+- Bug 工具有 `zentao_create_bug`、`zentao_update_bug`、`zentao_resolve_bug`、`zentao_activate_bug`、`zentao_close_bug`。解决和激活时可传 `assignedTo`。
+- 任务工具有 `zentao_create_task`、`zentao_update_task`、`zentao_assign_task`、`zentao_start_task`、`zentao_finish_task`、`zentao_activate_task`、`zentao_close_task`。
+- `zentao_assign_bug` 和 `zentao_update_progress` 默认拒绝执行。只有确认实例支持 `bugs.update.assignedTo` 或 `tasks.update` 的 `consumed`、`left` 后，才分别设置 `ZENTAO_EXTENDED_BUG_ASSIGN=1` 和 `ZENTAO_EXTENDED_TASK_PROGRESS=1`。标准进度操作可使用开始、完成工具。
+
 ### 通用 API 工具
 
 | 工具                    | 说明                                                                  |
 | ----------------------- | --------------------------------------------------------------------- |
 | `zentao_list_endpoints` | 列出 119 个 API 端点（43 个 GET、76 个写操作），可按 tag/keyword 过滤 |
 | `zentao_api_read`       | 调用任意 GET 端点；`allPages=true` 自动翻页取全列表                   |
-| `zentao_api_write`      | 调用任意 POST/PUT/DELETE 端点；需开启写模式，且 `confirm=true` 才执行 |
+| `zentao_api_write`      | 调用任意 POST/PUT/DELETE 端点；需开启写模式并使用预览 ID 确认         |
 
 典型写流程：
 
 1. `zentao_list_endpoints`，传 `keyword: "bugs.create"`、`includeSchema: true`，确认路径参数和请求体字段。
 2. `zentao_api_write`，传 `endpoint`、`body`，不传 `confirm` → 返回 dry-run 预览，不写禅道。
-3. 确认无误后传 `confirm: true` → 真正执行。
+3. 核对结果后，在同一服务实例中重发原参数，并带上 `confirm: true` 和返回的 `previewId`。预览最多保留 256 份，5 分钟内一次有效。目标信息有变化时需要重新预览。任务和 Bug 专用工具会尝试回读。通用写接口对支持的任务和 Bug 创建、更新、激活、解决、开始、完成、关闭操作也会回读。其他通用写入只校验请求并返回接口结果。写入结果未知时先核对禅道。
+
+检查 `verifiedFields`、`mismatchedFields`、`unverifiedFields` 分别了解已核实、不一致和无法核实的字段。若字段缺失或回读失败，检查 `needsReview` 和 `operationStatus`，不要直接重发写请求。
+
+用户、令牌、组相关敏感写入还需要用 `ZENTAO_SENSITIVE_ENDPOINTS` 逐个列出端点 ID，用逗号分隔。默认不开放。可设置 `MCP_RESULT_MODE=compact` 精简列表文本，程序仍可读取结构化结果。
 
 ## 配置
 

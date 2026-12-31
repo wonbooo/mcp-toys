@@ -1,0 +1,3 @@
+{"timestamp":"2026-12-24T09:01:00.120+08:00","level":"INFO","traceId":"demo-18","message":"收到订单 00018，提交数量 2"}
+{"timestamp":"2026-12-24T09:01:00.920+08:00","level":"ERROR","traceId":"demo-18","message":"订单提交失败，返回库存不足"}
+{"timestamp":"2026-12-24T09:07:10.120+08:00","level":"ERROR","traceId":"demo-27","message":"订单提交失败，返回库存不足"}

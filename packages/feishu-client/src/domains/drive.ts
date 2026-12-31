@@ -1,11 +1,12 @@
 import type { Stats } from "node:fs";
-import { stat } from "node:fs/promises";
-import { basename } from "node:path";
+import { link, lstat, open, realpath, rename, rm, stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { FeishuError } from "../errors.ts";
 import type { FeishuHttpClient } from "../http.ts";
 import { extractToken } from "../ids.ts";
+import { collectPages, recordItem } from "../pager.ts";
 import { formatTimestamp } from "../time.ts";
-import { asArray, asString, isRecord, type Raw } from "../util.ts";
+import { asString, type Raw } from "../util.ts";
 
 export interface DriveFile {
   token: string;
@@ -82,57 +83,31 @@ export class DriveApi {
   }> {
     const limit = clamp(options.limit ?? 100, 1, 200);
     const folderToken = options.folderToken ? extractToken(options.folderToken) : undefined;
-    const items: DriveFile[] = [];
-    let pageToken: string | undefined = options.pageToken;
-    let nextPageToken: string | undefined;
-    let pages = 0;
-    let truncated = false;
-    let hasMore = false;
 
-    for (let page = 1; page <= 20; page += 1) {
-      const data = await this.api.get<Raw>("/open-apis/drive/v1/files", {
-        query: {
-          folder_token: folderToken,
-          page_size: Math.min(limit, 200),
-          page_token: pageToken,
-          order_by: options.orderBy,
-          direction: options.direction,
-          user_id_type: "open_id",
-        },
-        tokenType: "auto",
-      });
-      pages = page;
-      const files = asArray(data.files);
-      let consumedAll = true;
-      for (let index = 0; index < files.length; index += 1) {
-        const raw = files[index];
-        if (isRecord(raw)) items.push(normalizeFile(raw));
-        if (items.length >= limit) {
-          truncated = true;
-          consumedAll = index === files.length - 1;
-          break;
-        }
-      }
-      if (truncated) {
-        hasMore = data.has_more === true;
-        nextPageToken = consumedAll && hasMore ? asString(data.next_page_token) : undefined;
-        if (!hasMore) truncated = false;
-        break;
-      }
+    const result = await collectPages<DriveFile>({
+      limit,
+      pageSize: 200,
+      pageToken: options.pageToken,
+      key: "files",
+      tokenKey: "next_page_token",
+      load: async (size, pageToken) => {
+        const data = await this.api.get<Raw>("/open-apis/drive/v1/files", {
+          query: {
+            folder_token: folderToken,
+            page_size: size,
+            page_token: pageToken,
+            order_by: options.orderBy,
+            direction: options.direction,
+            user_id_type: "open_id",
+          },
+          tokenType: "auto",
+        });
 
-      // 云空间列表的下一页 token 字段是 next_page_token，不是 page_token。
-      hasMore = data.has_more === true;
-      const next = asString(data.next_page_token);
-      if (!hasMore || !next) {
-        nextPageToken = undefined;
-        break;
-      }
-      nextPageToken = next;
-      pageToken = next;
-    }
-
-    if (hasMore) truncated = true;
-    return { items, truncated, pages, nextPageToken };
+        return data;
+      },
+      map: (value) => normalizeFile(recordItem(value)),
+    });
+    return result;
   }
 
   async getRootFolderToken(): Promise<string> {
@@ -313,40 +288,85 @@ export class DriveApi {
     };
   }
 
+  async planDownload(path: string, overwrite = false) {
+    let outputPath = path.trim();
+    if (!outputPath) {
+      throw new FeishuError("outputPath 不能为空。", { kind: "config" });
+    }
+    const root = await realpath(process.env.FEISHU_DOWNLOAD_ROOT ?? process.cwd());
+    const target = resolve(root, outputPath);
+    outputPath = join(await realpath(dirname(target)), basename(target));
+    const sub = relative(root, outputPath);
+    if (!sub || sub === ".." || sub.startsWith("../") || sub.startsWith("..\\") || isAbsolute(sub))
+      throw new FeishuError("目标必须在 FEISHU_DOWNLOAD_ROOT 内，默认是当前工作目录。", {
+        kind: "config",
+      });
+    const existing = await ensureWritableTarget(outputPath, overwrite);
+
+    return { outputPath, existing };
+  }
+
   async downloadFile(input: {
+    expectedTarget?: string;
     fileToken: string;
     outputPath: string;
     overwrite?: boolean;
+    exported?: boolean;
   }): Promise<{
     fileToken: string;
     outputPath: string;
     bytes: number;
     contentType?: string;
   }> {
-    const outputPath = input.outputPath.trim();
-    if (!outputPath) {
-      throw new FeishuError("outputPath 不能为空。", { kind: "config" });
-    }
-    await ensureWritableTarget(outputPath, input.overwrite === true);
-
+    const target = await this.planDownload(input.outputPath, input.overwrite);
+    if (input.expectedTarget !== undefined && JSON.stringify(target) !== input.expectedTarget)
+      throw new Error("下载目标已变化，请重新预览");
+    const { outputPath } = target;
     const response = await this.api.getResponse(
-      `/open-apis/drive/v1/files/${encodeURIComponent(input.fileToken)}/download`,
+      input.exported
+        ? `/open-apis/drive/v1/export_tasks/file/${encodeURIComponent(input.fileToken)}/download`
+        : `/open-apis/drive/v1/files/${encodeURIComponent(input.fileToken)}/download`,
       { tokenType: "auto" },
     );
-    const buffer = await response.arrayBuffer();
+    const tmp = `${outputPath}.${crypto.randomUUID()}.part`;
+    const max = Number(process.env.FEISHU_DOWNLOAD_MAX_BYTES ?? 104857600);
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("下载内容缺失");
+    let bytes = 0;
     try {
-      await Bun.write(outputPath, buffer);
-    } catch (error) {
-      throw new FeishuError(
-        `写入文件失败：${error instanceof Error ? error.message : String(error)}`,
-        { kind: "config", cause: error },
-      );
+      if (
+        !Number.isSafeInteger(max) ||
+        max < 1 ||
+        Number(response.headers.get("content-length")) > max
+      )
+        throw new Error("下载超过限额或限额无效");
+      const file = await open(tmp, "wx", 0o600);
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.length;
+          if (bytes > max) throw new Error("下载超过限额");
+          await file.writeFile(value);
+        }
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      if (input.overwrite && target.existing) {
+        const latest = await this.planDownload(input.outputPath, true);
+        if (JSON.stringify(latest) !== JSON.stringify(target))
+          throw new Error("下载期间目标已变化，请重新预览");
+        await rename(tmp, outputPath);
+      } else await link(tmp, outputPath);
+    } finally {
+      await reader.cancel().catch(() => {});
+      await rm(tmp, { force: true });
     }
-
     return {
       fileToken: input.fileToken,
       outputPath,
-      bytes: buffer.byteLength,
+      bytes,
       contentType: response.headers.get("content-type") ?? undefined,
     };
   }
@@ -381,9 +401,11 @@ function normalizeFile(raw: Raw): DriveFile {
   };
 }
 
-async function ensureWritableTarget(outputPath: string, overwrite: boolean): Promise<void> {
+async function ensureWritableTarget(outputPath: string, overwrite: boolean) {
+  let file: Stats;
   try {
-    await stat(outputPath);
+    file = await lstat(outputPath);
+    if (!file.isFile()) throw new Error("下载目标必须是普通文件");
   } catch (error) {
     if (isErrno(error, "ENOENT")) return;
     throw error;
@@ -393,6 +415,7 @@ async function ensureWritableTarget(outputPath: string, overwrite: boolean): Pro
       kind: "config",
     });
   }
+  return { bytes: file.size, modified: file.mtimeMs, changed: file.ctimeMs, inode: file.ino };
 }
 
 async function statFile(filePath: string): Promise<Stats> {

@@ -10,6 +10,7 @@ import {
   valuePosition,
 } from '../../market/portfolio';
 import { type PositionCurrency, type PositionSource, usePositions } from '../../market/positions';
+import { instrumentCurrency } from '../../market/quotes';
 import type { StockEntry } from '../../stocks/model';
 import type { StockQuote } from '../../stocks/tencent';
 
@@ -41,7 +42,7 @@ export function PortfolioView({
   stockQuotes: Record<string, StockQuote>;
 }) {
   const positions = usePositions();
-  const [source, setSource] = useState<PositionSource>('global');
+  const [preferred, setSource] = useState<PositionSource>('global');
   const [symbol, setSymbol] = useState('');
   const [quantity, setQuantity] = useState('');
   const [cost, setCost] = useState('');
@@ -52,10 +53,14 @@ export function PortfolioView({
     let alive = true;
     const load = async (): Promise<void> => {
       const quotes = await fetchQuotes(['USDCNH', 'USDHKD']).catch(() => null);
-      if (!alive || !quotes) return;
+      if (!alive) return;
+      if (!quotes) {
+        setFx({ usdCny: 0, usdHkd: 0 });
+        return;
+      }
       setFx({
-        usdCny: quotes.USDCNH?.mid ?? 0,
-        usdHkd: quotes.USDHKD?.mid ?? 0,
+        usdCny: quotes.USDCNH?.stale ? 0 : (quotes.USDCNH?.mid ?? 0),
+        usdHkd: quotes.USDHKD?.stale ? 0 : (quotes.USDHKD?.mid ?? 0),
       });
     };
     void load();
@@ -66,16 +71,24 @@ export function PortfolioView({
     };
   }, []);
 
-  const globalOptions = globalWatchlist.map((item) => ({
-    symbol: item,
-    name: MARKET_CATALOG.find((entry) => entry.symbol === item)?.label ?? item,
-    currency: 'USD' as PositionCurrency,
-  }));
+  const globalOptions = globalWatchlist
+    .filter((s) => instrumentCurrency(s) !== null)
+    .map((item) => ({
+      symbol: item,
+      name: MARKET_CATALOG.find((entry) => entry.symbol === item)?.label ?? item,
+      currency: instrumentCurrency(item) ?? ('USD' as PositionCurrency),
+    }));
   const stockOptions = stockWatchlist.map((entry) => ({
     symbol: entry.symbol,
     name: entry.name || entry.code,
     currency: entry.currency,
   }));
+  const source =
+    preferred === 'global' && !globalOptions.length && stockOptions.length
+      ? 'stock'
+      : preferred === 'stock' && !stockOptions.length && globalOptions.length
+        ? 'global'
+        : preferred;
   const options = source === 'global' ? globalOptions : stockOptions;
   const chosen = options.find((item) => item.symbol === symbol) ?? options[0] ?? null;
 
@@ -94,14 +107,19 @@ export function PortfolioView({
       setError('成本价不能为负');
       return;
     }
-    positions.add({
-      source,
-      symbol: chosen.symbol,
-      name: chosen.name,
-      quantity: qty,
-      cost: costPrice,
-      currency: chosen.currency,
-    });
+    if (
+      !positions.add({
+        source,
+        symbol: chosen.symbol,
+        name: chosen.name,
+        quantity: qty,
+        cost: costPrice,
+        currency: chosen.currency,
+      })
+    ) {
+      setError('未保存，请检查容量或其他窗口中的更新');
+      return;
+    }
     setQuantity('');
     setCost('');
     setError('');
@@ -110,7 +128,7 @@ export function PortfolioView({
   const views = positions.positions.map((position) => {
     if (position.source === 'global') {
       const quote = globalQuotes[position.symbol];
-      const price = quote?.mid ?? 0;
+      const price = !quote || quote.stale || !instrumentCurrency(position.symbol) ? 0 : quote.mid;
       const prev =
         quote && quote.dayDiffPercent > -99 ? price / (1 + quote.dayDiffPercent / 100) : 0;
       return valuePosition(position, price, prev);
@@ -121,10 +139,11 @@ export function PortfolioView({
   const marketTotals = sumCurrency(views);
   const pnlTotals = sumPnl(views);
   const dayTotals = sumDayPnl(views);
-  const cnyTotal =
-    toCny(marketTotals.CNY, 'CNY', fx.usdCny, fx.usdHkd) !== null &&
-    toCny(marketTotals.USD, 'USD', fx.usdCny, fx.usdHkd) !== null &&
-    toCny(marketTotals.HKD, 'HKD', fx.usdCny, fx.usdHkd) !== null
+  const cnyTotal = views.some((v) => !v.quoted)
+    ? null
+    : toCny(marketTotals.CNY, 'CNY', fx.usdCny, fx.usdHkd) !== null &&
+        toCny(marketTotals.USD, 'USD', fx.usdCny, fx.usdHkd) !== null &&
+        toCny(marketTotals.HKD, 'HKD', fx.usdCny, fx.usdHkd) !== null
       ? (toCny(marketTotals.CNY, 'CNY', fx.usdCny, fx.usdHkd) ?? 0) +
         (toCny(marketTotals.USD, 'USD', fx.usdCny, fx.usdHkd) ?? 0) +
         (toCny(marketTotals.HKD, 'HKD', fx.usdCny, fx.usdHkd) ?? 0)
@@ -132,6 +151,7 @@ export function PortfolioView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1.5 px-4 pb-2.5 pt-2">
+      <small>仅计入支持币种且有有效报价的品种。外汇、指数与未识别合约不计入估值。</small>
       {options.length === 0 ? (
         <div className="text-[12px] text-[rgba(43,43,43,0.45)]">
           先在自选里加一个品种，再记录持仓。

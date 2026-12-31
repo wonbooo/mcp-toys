@@ -1,3 +1,4 @@
+import { saveRows } from '../market/storage';
 /** 行情自选列表：品种名统一大写，去重，最多 MAX_WATCHLIST 个。 */
 export const MAX_WATCHLIST = 12;
 
@@ -41,12 +42,12 @@ export function readWatchlist(): string[] {
 }
 
 /** 写入自选；存储不可用时只影响持久化，界面继续用内存里的列表。 */
-export function writeWatchlist(value: readonly string[]): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(normalizeWatchlist(value)));
-    window.dispatchEvent(new Event('deskling:watchlist-changed'));
-  } catch {
-    /* 无痕模式或存储被禁用 */
-  }
+export function writeWatchlist(value: readonly string[], expected?: readonly string[]): boolean {
+  return saveRows(
+    WATCHLIST_STORAGE_KEY,
+    value,
+    normalizeWatchlist,
+    'deskling:watchlist-changed',
+    expected,
+  );
 }

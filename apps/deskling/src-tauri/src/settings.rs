@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 const SETTINGS_VERSION: u32 = 1;
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -337,6 +337,18 @@ fn default_true() -> bool {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSettings {
+    #[serde(default)]
+    pub share_todos: bool,
+    #[serde(default)]
+    pub share_weather: bool,
+    #[serde(default)]
+    pub share_market: bool,
+    #[serde(default)]
+    pub share_foreground: bool,
+    #[serde(default = "default_true")]
+    pub share_history: bool,
+    #[serde(default)]
+    pub share_system: bool,
     #[serde(default = "default_true")]
     pub show_usage: bool,
     #[serde(default = "default_true")]
@@ -357,6 +369,12 @@ pub struct ChatSettings {
 impl Default for ChatSettings {
     fn default() -> Self {
         Self {
+            share_todos: false,
+            share_weather: false,
+            share_market: false,
+            share_foreground: false,
+            share_history: true,
+            share_system: false,
             show_usage: true,
             history_images: true,
             max_history_images: default_history_images(),
@@ -409,7 +427,7 @@ pub struct BehaviorSettings {
     #[serde(default = "default_true")]
     pub notifications: bool,
     /// 持久化长期记忆。
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub long_term_memory: bool,
     /// 手机/平板传感器开关。
     #[serde(default)]
@@ -426,7 +444,7 @@ impl Default for BehaviorSettings {
             memory_rounds: default_memory_rounds(),
             click_sound: true,
             notifications: true,
-            long_term_memory: true,
+            long_term_memory: false,
             sensors: SensorSettings::default(),
         }
     }
@@ -539,7 +557,7 @@ fn normalize_pet(pet: &mut PetSettings) {
     pet.foreground.poll_seconds = pet.foreground.poll_seconds.clamp(2, 120);
 }
 
-fn normalize(mut settings: AppSettings) -> AppSettings {
+pub(crate) fn normalize(mut settings: AppSettings) -> AppSettings {
     settings.version = SETTINGS_VERSION;
     settings.appearance.font_scale = settings.appearance.font_scale.clamp(0.8, 1.35);
 
@@ -575,11 +593,12 @@ fn normalize(mut settings: AppSettings) -> AppSettings {
         .behavior
         .mutter_max_seconds
         .clamp(settings.behavior.mutter_min_seconds, 7200);
-    settings.behavior.memory_rounds = settings.behavior.memory_rounds.clamp(1, 50);
-    settings.updated_at = now_ms();
+    settings.behavior.memory_rounds = settings.behavior.memory_rounds.clamp(0, 50);
+
     settings
 }
 
+pub(crate) static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::ai::data_dir(app)?.join("settings.json"))
 }
@@ -594,13 +613,19 @@ pub fn load(app: &AppHandle) -> SettingsEnvelope {
     let Ok(path) = settings_path(app) else {
         return SettingsEnvelope {
             exists: false,
-            settings: AppSettings::default(),
+            settings: AppSettings {
+                updated_at: 0,
+                ..Default::default()
+            },
         };
     };
     let Ok(text) = std::fs::read_to_string(path) else {
         return SettingsEnvelope {
             exists: false,
-            settings: AppSettings::default(),
+            settings: AppSettings {
+                updated_at: 0,
+                ..Default::default()
+            },
         };
     };
     match serde_json::from_str::<AppSettings>(&text) {
@@ -610,14 +635,28 @@ pub fn load(app: &AppHandle) -> SettingsEnvelope {
         },
         Err(_) => SettingsEnvelope {
             exists: false,
-            settings: AppSettings::default(),
+            settings: AppSettings {
+                updated_at: 0,
+                ..Default::default()
+            },
         },
     }
 }
 
-fn save(app: &AppHandle, settings: AppSettings) -> Result<AppSettings, String> {
-    let normalized = normalize(settings);
+fn save(app: &AppHandle, settings: AppSettings, reset: bool) -> Result<AppSettings, String> {
+    let _lock = SETTINGS_LOCK.lock().map_err(|e| e.to_string())?;
     let path = settings_path(app)?;
+    let prev = load(app);
+    if !reset && path.exists() && (!prev.exists || prev.settings.updated_at != settings.updated_at)
+    {
+        return Err("偏好已在其他窗口修改或不可读，请刷新后重新应用".into());
+    }
+    let mut normalized = normalize(settings);
+    normalized.updated_at = now_ms().max(if prev.exists {
+        prev.settings.updated_at.saturating_add(1)
+    } else {
+        0
+    });
     let json = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
     let temp = path.with_extension("json.tmp");
     std::fs::write(&temp, json).map_err(|e| format!("保存设置失败：{e}"))?;
@@ -632,7 +671,7 @@ pub fn settings_get(app: AppHandle) -> SettingsEnvelope {
 
 #[tauri::command]
 pub fn settings_save(app: AppHandle, settings: AppSettings) -> Result<AppSettings, String> {
-    let saved = save(&app, settings)?;
+    let saved = save(&app, settings, false)?;
     let _ = app.emit("settings-changed", &saved);
     Ok(saved)
 }
@@ -640,7 +679,7 @@ pub fn settings_save(app: AppHandle, settings: AppSettings) -> Result<AppSetting
 #[tauri::command]
 pub fn settings_reset(app: AppHandle) -> Result<AppSettings, String> {
     let settings = AppSettings::default();
-    let saved = save(&app, settings)?;
+    let saved = save(&app, settings, true)?;
     let _ = app.emit("settings-changed", &saved);
     Ok(saved)
 }

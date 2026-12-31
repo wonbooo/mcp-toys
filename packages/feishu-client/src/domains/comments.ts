@@ -1,6 +1,7 @@
 import { FeishuError } from "../errors.ts";
 import type { FeishuHttpClient } from "../http.ts";
 import { extractToken } from "../ids.ts";
+import { collectPages, recordItem } from "../pager.ts";
 import { formatTimestamp } from "../time.ts";
 import { asArray, asString, isRecord, type Raw } from "../util.ts";
 
@@ -60,56 +61,30 @@ export class CommentsApi {
   }> {
     const limit = clamp(input.limit ?? 50, 1, 100);
     const path = commentPath(input.fileToken);
-    const items: CommentItem[] = [];
-    let pageToken: string | undefined = input.pageToken;
-    let nextPageToken: string | undefined;
-    let pages = 0;
-    let truncated = false;
-    let hasMore = false;
 
-    for (let page = 1; page <= 20; page += 1) {
-      const data = await this.api.get<Raw>(path, {
-        query: {
-          file_type: input.fileType,
-          is_whole: input.isWhole,
-          is_solved: input.isSolved,
-          page_size: Math.min(limit, 100),
-          page_token: pageToken,
-          user_id_type: "open_id",
-        },
-        tokenType: "auto",
-      });
-      pages = page;
-      const batch = asArray(data.items);
-      let consumedAll = true;
-      for (let index = 0; index < batch.length; index += 1) {
-        const raw = batch[index];
-        if (isRecord(raw)) items.push(normalizeComment(raw));
-        if (items.length >= limit) {
-          truncated = true;
-          consumedAll = index === batch.length - 1;
-          break;
-        }
-      }
-      if (truncated) {
-        hasMore = data.has_more === true;
-        nextPageToken = consumedAll && hasMore ? asString(data.page_token) : undefined;
-        if (!hasMore) truncated = false;
-        break;
-      }
+    const result = await collectPages<CommentItem>({
+      limit,
+      pageSize: 100,
+      pageToken: input.pageToken,
+      key: "items",
+      load: async (size, pageToken) => {
+        const data = await this.api.get<Raw>(path, {
+          query: {
+            file_type: input.fileType,
+            is_whole: input.isWhole,
+            is_solved: input.isSolved,
+            page_size: size,
+            page_token: pageToken,
+            user_id_type: "open_id",
+          },
+          tokenType: "auto",
+        });
 
-      hasMore = data.has_more === true;
-      const next = asString(data.page_token);
-      if (!hasMore || !next) {
-        nextPageToken = undefined;
-        break;
-      }
-      nextPageToken = next;
-      pageToken = next;
-    }
-
-    if (hasMore) truncated = true;
-    return { items, truncated, pages, nextPageToken };
+        return data;
+      },
+      map: (value) => normalizeComment(recordItem(value)),
+    });
+    return result;
   }
 
   async create(input: {

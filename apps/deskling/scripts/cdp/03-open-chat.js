@@ -9,6 +9,6 @@
   return JSON.stringify({
     chatHidden: document.getElementById('chat').hidden,
     configHidden: config ? config.hidden : null,
-    log: document.getElementById('chat-log').innerText.slice(0, 300),
+    log: document.getElementById('chat-log').textContent.slice(0, 300),
   });
 })();

@@ -306,7 +306,7 @@ pub fn pet_dir(app: &AppHandle) -> Option<PathBuf> {
 }
 
 pub fn pet_ready(app: &AppHandle) -> bool {
-    pet_dir(app).is_some()
+    pet_dir(app).is_some_and(|p| validate_pack(&p).is_ok())
 }
 
 /// macOS 上所有 WebM 都要有对应的 HEVC mov，宠物才会透明显示。
@@ -376,16 +376,20 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
     let pipeline = pipeline_ready(app);
     let pet_mov = pet_mov_ready(app);
 
-    let pet_detail = if pet {
-        pets_dir(app)
-            .ok()
-            .map(|dir| dir.join(PET_PACK))
-            .filter(|dir| dir.join("pet.jsonc").is_file())
-            .map(|dir| dir.to_string_lossy().to_string())
-            .or_else(|| Some("开发目录内置素材".to_string()))
-    } else {
-        None
-    };
+    let pet_detail = pet_dir(app).map(|dir| match inspect_pack(&dir) {
+        Ok(missing) if missing.is_empty() => dir.to_string_lossy().to_string(),
+        Ok(missing) => format!(
+            "缺少 {} 个动作，例如 {}。可在此修复素材。",
+            missing.len(),
+            missing
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("、")
+        ),
+        Err(e) => e,
+    });
 
     let mut items = vec![
         BootstrapItem {
@@ -400,7 +404,7 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
             label: "Node 运行时".into(),
             ready: node,
             detail: detail(runtime::node_binary(app).or_else(runtime::system_node)),
-            required: true,
+            required: false,
         },
         BootstrapItem {
             id: "freellmapi".into(),
@@ -411,14 +415,14 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
             } else {
                 None
             },
-            required: true,
+            required: false,
         },
         BootstrapItem {
             id: "bun".into(),
             label: "Bun 运行时".into(),
             ready: bun,
             detail: detail(runtime::bun_binary(app).or_else(runtime::system_bun)),
-            required: true,
+            required: false,
         },
         BootstrapItem {
             id: "ffmpeg".into(),
@@ -429,7 +433,7 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
                     .or_else(runtime::system_ffmpeg)
                     .or_else(|| runtime::ffprobe_binary(app)),
             ),
-            required: true,
+            required: cfg!(target_os = "macos") && !pet_mov,
         },
         BootstrapItem {
             id: "pipeline".into(),
@@ -443,8 +447,7 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
 
     if cfg!(target_os = "macos") {
         let mov_detail = if pet_mov {
-            pet_dir(app)
-                .map(|dir| dir.join(hevc::MOV_DIR).to_string_lossy().to_string())
+            pet_dir(app).map(|dir| dir.join(hevc::MOV_DIR).to_string_lossy().to_string())
         } else {
             Some("首次需要把 WebM 转成 HEVC，约几分钟".to_string())
         };
@@ -467,7 +470,7 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
 
     BootstrapStatus {
         // 素材管线随安装包提供、不参与下载；缺失时不让首启流程卡死。
-        ready: pet && pet_mov && node && freellmapi && bun && ffmpeg,
+        ready: pet && pet_mov && node && freellmapi && bun && ffmpeg && pipeline,
         pet_ready: pet && pet_mov,
         running,
         items,
@@ -480,7 +483,11 @@ pub fn bootstrap_status(app: AppHandle) -> BootstrapStatus {
 }
 
 #[tauri::command]
-pub fn bootstrap_start(app: AppHandle, state: State<'_, BootstrapState>) -> Result<(), String> {
+pub fn bootstrap_start(
+    app: AppHandle,
+    state: State<'_, BootstrapState>,
+    component: Option<String>,
+) -> Result<(), String> {
     if state.running.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
@@ -488,7 +495,8 @@ pub fn bootstrap_start(app: AppHandle, state: State<'_, BootstrapState>) -> Resu
     let running = state.running.clone();
     let cancel = state.cancel.clone();
     tauri::async_runtime::spawn(async move {
-        let done = run(&app, cancel).await;
+        let mut done = run(&app, cancel, component.as_deref().unwrap_or("pets")).await;
+        done.status.running = false;
         running.store(false, Ordering::SeqCst);
         let _ = app.emit("bootstrap-done", done);
     });
@@ -541,7 +549,7 @@ pub fn show_pet(app: &AppHandle) {
     }
 }
 
-async fn run(app: &AppHandle, cancel: Arc<AtomicBool>) -> BootstrapDone {
+async fn run(app: &AppHandle, cancel: Arc<AtomicBool>, component: &str) -> BootstrapDone {
     let client = match reqwest::Client::builder()
         .user_agent(format!("Deskling/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(30))
@@ -562,32 +570,43 @@ async fn run(app: &AppHandle, cancel: Arc<AtomicBool>) -> BootstrapDone {
 
     let mut errors = Vec::new();
 
-    if !pet_ready(app) {
+    if (component == "pets" && !pet_ready(app)) || component == "repair" {
         if let Err(error) = install_pet(app, &client, &cancel).await {
             errors.push(format!("宠物素材包：{error}"));
         }
     }
-    if !cancel.load(Ordering::SeqCst) && !node_ready(app) {
+    if matches!(component, "node" | "freellmapi")
+        && !cancel.load(Ordering::SeqCst)
+        && !node_ready(app)
+    {
         if let Err(error) = install_node(app, &client, &cancel).await {
             errors.push(format!("Node：{error}"));
         }
     }
-    if !cancel.load(Ordering::SeqCst) && !crate::freellmapi::vendor_ready(app) {
+    if component == "freellmapi"
+        && !cancel.load(Ordering::SeqCst)
+        && !crate::freellmapi::vendor_ready(app)
+    {
         if let Err(error) = install_freellmapi(app, &client, &cancel).await {
             errors.push(format!("FreeLLMAPI：{error}"));
         }
     }
     // Node 就绪后立即拉起内置 FreeLLMAPI sidecar，不必等 ffmpeg 下载完。
     // 路由器 payload 缺失时 start 会把错误记进状态，聊天里会提示。
-    if node_ready(app) {
+    if component == "freellmapi" && node_ready(app) && crate::freellmapi::vendor_ready(app) {
         crate::freellmapi::start(app.clone());
     }
-    if !cancel.load(Ordering::SeqCst) && !bun_ready(app) {
+    if matches!(component, "bun" | "pipeline") && !cancel.load(Ordering::SeqCst) && !bun_ready(app)
+    {
         if let Err(error) = install_bun(app, &client, &cancel).await {
             errors.push(format!("Bun：{error}"));
         }
     }
-    if !cancel.load(Ordering::SeqCst) && !ffmpeg_ready(app) {
+    if (matches!(component, "ffmpeg" | "pipeline")
+        || cfg!(target_os = "macos") && !pet_mov_ready(app))
+        && !cancel.load(Ordering::SeqCst)
+        && !ffmpeg_ready(app)
+    {
         if let Err(error) = install_ffmpeg(app, &client, &cancel).await {
             errors.push(format!("ffmpeg：{error}"));
         }
@@ -630,12 +649,28 @@ async fn run(app: &AppHandle, cancel: Arc<AtomicBool>) -> BootstrapDone {
             match result {
                 Ok(Ok(())) => emit_progress(app, "pets-mov", label, "done", 0, None, None),
                 Ok(Err(error)) => {
-                    emit_progress(app, "pets-mov", label, "error", 0, None, Some(error.clone()));
+                    emit_progress(
+                        app,
+                        "pets-mov",
+                        label,
+                        "error",
+                        0,
+                        None,
+                        Some(error.clone()),
+                    );
                     errors.push(format!("macOS 透明动画：{error}"));
                 }
                 Err(error) => {
                     let message = format!("转换任务失败：{error}");
-                    emit_progress(app, "pets-mov", label, "error", 0, None, Some(message.clone()));
+                    emit_progress(
+                        app,
+                        "pets-mov",
+                        label,
+                        "error",
+                        0,
+                        None,
+                        Some(message.clone()),
+                    );
                     errors.push(message);
                 }
             }
@@ -644,9 +679,6 @@ async fn run(app: &AppHandle, cancel: Arc<AtomicBool>) -> BootstrapDone {
 
     let cancelled = cancel.load(Ordering::SeqCst);
     let current = status(app);
-    if current.ready && !cancelled {
-        show_pet(app);
-    }
 
     BootstrapDone {
         ok: errors.is_empty(),
@@ -893,10 +925,15 @@ fn extract_all(zip_path: &Path, dest: &Path) -> Result<(), String> {
     let file = File::open(zip_path).map_err(|error| format!("打开压缩包失败：{error}"))?;
     let mut archive =
         zip::ZipArchive::new(file).map_err(|error| format!("读取压缩包失败：{error}"))?;
+    let mut total = 0u64;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
             .map_err(|error| format!("读取压缩包条目失败：{error}"))?;
+        total = total.saturating_add(entry.size());
+        if total > 2_147_483_648 {
+            return Err("解压内容超过 2 GiB".into());
+        }
         let Some(relative) = safe_zip_entry(entry.name()) else {
             continue;
         };
@@ -1320,7 +1357,7 @@ async fn install_pet(
             Some("正在解压素材包…".into()),
         );
         let pets = pets_dir(app)?;
-        let staging = pets.join(format!(".staging-{PET_PACK}"));
+        let staging = pets.join(format!(".staging-{PET_PACK}-{}", rand::random::<u64>()));
         if staging.exists() {
             fs::remove_dir_all(&staging).map_err(|error| format!("清理旧临时目录失败：{error}"))?;
         }
@@ -1331,9 +1368,7 @@ async fn install_pet(
         validate_pack(&pack_root)?;
 
         let target = pets.join(PET_PACK);
-        if !target.exists() {
-            fs::rename(&pack_root, &target).map_err(|error| format!("移动素材包失败：{error}"))?;
-        }
+        publish_pack(&pack_root, &target)?;
         if !entry.version.trim().is_empty() {
             let _ = fs::write(target.join(".deskling-version"), entry.version.trim());
         }
@@ -1506,8 +1541,7 @@ fn extract_freellmapi_tarball(archive_path: &Path, dest: &Path) -> Result<(), St
             fs::create_dir_all(parent).map_err(|error| format!("创建目录失败：{error}"))?;
         }
         let mut file = File::create(&out).map_err(|error| format!("写入文件失败：{error}"))?;
-        std::io::copy(&mut entry, &mut file)
-            .map_err(|error| format!("解压文件失败：{error}"))?;
+        std::io::copy(&mut entry, &mut file).map_err(|error| format!("解压文件失败：{error}"))?;
         found = true;
     }
     if !found || !dest.join("package/vendor/server-dist/index.js").is_file() {
@@ -1550,26 +1584,149 @@ fn find_pack_root(root: &Path) -> Result<PathBuf, String> {
     }
 }
 
+fn publish_pack(root: &Path, target: &Path) -> Result<(), String> {
+    validate_pack(root)?;
+    let backup = target
+        .parent()
+        .ok_or("无效目录")?
+        .parent()
+        .ok_or("无效目录")?
+        .join(format!("lulu-backup-{}", rand::random::<u64>()));
+    let exists = target.exists();
+    if exists {
+        fs::rename(target, &backup).map_err(|e| format!("保留旧素材失败 {e}"))?
+    }
+    if let Err(e) = fs::rename(root, target) {
+        if exists {
+            fs::rename(&backup, target)
+                .map_err(|err| format!("恢复失败 {err}，原包位于 {}", backup.display()))?
+        }
+        return Err(format!("安装素材失败 {e}"));
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn bootstrap_offline(
+    app: AppHandle,
+    state: State<'_, BootstrapState>,
+    path: String,
+) -> Result<(), String> {
+    if state.running.swap(true, Ordering::SeqCst) {
+        return Err("已有安装正在运行".into());
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let dir = pets_dir(&app)?;
+        let stage = dir.join(format!(".offline-{}", rand::random::<u64>()));
+        fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+        let result = extract_all(Path::new(&path), &stage)
+            .and_then(|()| find_pack_root(&stage))
+            .and_then(|root| publish_pack(&root, &dir.join(PET_PACK)));
+        let _ = fs::remove_dir_all(stage);
+        result
+    })
+    .await;
+    state.running.store(false, Ordering::SeqCst);
+    result.map_err(|e| e.to_string())?
+}
 fn validate_pack(root: &Path) -> Result<(), String> {
+    inspect_pack(root).map(|_| ())
+}
+
+// 入口至少需要一段可播放的待机素材。非必需动作缺失时允许使用和修复。
+fn inspect_pack(root: &Path) -> Result<Vec<String>, String> {
     if !root.join("pet.jsonc").is_file() {
         return Err("素材包缺少 pet.jsonc".into());
     }
-    let anim = root.join("anim");
-    let has_webm = fs::read_dir(&anim)
-        .map(|entries| {
-            entries.flatten().any(|entry| {
-                entry
-                    .path()
-                    .extension()
-                    .map(|ext| ext.eq_ignore_ascii_case("webm"))
-                    .unwrap_or(false)
-            })
-        })
-        .unwrap_or(false);
-    if !has_webm {
-        return Err("素材包里没有 anim/*.webm".into());
+    let raw = fs::read_to_string(root.join("pet.jsonc")).map_err(|e| e.to_string())?;
+    let cleaned = crate::pet_import::strip_jsonc_comments(&raw);
+    let mut output = String::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    for ch in cleaned.chars() {
+        if !quoted && matches!(ch, ']' | '}') {
+            if let Some(prefix) = output.trim_end().strip_suffix(',') {
+                output.truncate(prefix.len())
+            }
+        }
+        output.push(ch);
+        if escaped {
+            escaped = false
+        } else if ch == '\\' && quoted {
+            escaped = true
+        } else if ch == '"' {
+            quoted = !quoted;
+        }
     }
-    Ok(())
+    let config: serde_json::Value = serde_json::from_str(output.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("素材配置损坏 {e}"))?;
+    if !config.is_object() {
+        return Err("素材配置格式无效".into());
+    }
+    let anim = root.join("anim");
+    let has_file = |name: &str| {
+        !name.is_empty()
+            && !name.contains(['/', '\\', ':'])
+            && anim
+                .join(format!("{name}.webm"))
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() > 0)
+    };
+    let idle = config["animations"]["idle"]
+        .as_array()
+        .ok_or("宠物配置缺少待机动作")?;
+    if !idle.iter().filter_map(|v| v.as_str()).any(has_file) {
+        return Err("找不到配置中指定的待机动画，请修复素材".into());
+    }
+    fn collect(value: &serde_json::Value, names: &mut std::collections::BTreeSet<String>) {
+        match value {
+            serde_json::Value::String(name) if !name.is_empty() => {
+                names.insert(name.to_owned());
+            }
+            serde_json::Value::Array(rows) => {
+                for row in rows {
+                    collect(row, names);
+                }
+            }
+            serde_json::Value::Object(fields) => {
+                for (key, val) in fields {
+                    if matches!(
+                        key.as_str(),
+                        "idle"
+                            | "turn"
+                            | "clicks"
+                            | "drag"
+                            | "workStatus"
+                            | "moves"
+                            | "actions"
+                            | "categories"
+                            | "sleep"
+                            | "poses"
+                            | "start"
+                            | "loop"
+                            | "end"
+                    ) {
+                        collect(val, names)
+                    }
+                    if key == "moves" {
+                        if let Some(actions) = val["actions"].as_array() {
+                            for action in actions {
+                                collect(&action["name"], names)
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut names = std::collections::BTreeSet::new();
+    collect(&config["animations"], &mut names);
+    if let Some(outfits) = config["outfits"].as_object() {
+        for outfit in outfits.values() {
+            collect(&outfit["animations"], &mut names);
+        }
+    }
+    Ok(names.into_iter().filter(|name| !has_file(name)).collect())
 }
 
 #[cfg(test)]
@@ -1601,7 +1758,13 @@ mod tests {
         let zip_path = root.join("pack.zip");
         write_zip(
             &zip_path,
-            &[("pet.jsonc", b"{}"), ("anim/写代码.webm", b"x")],
+            &[
+                (
+                    "pet.jsonc",
+                    r#"{"animations":{"idle":["写代码"]}}"#.as_bytes(),
+                ),
+                ("anim/写代码.webm", b"x"),
+            ],
         );
         let dest = root.join("out");
         extract_all(&zip_path, &dest).unwrap();
@@ -1621,7 +1784,13 @@ mod tests {
 
         let root = scratch("backslash");
         let zip_path = root.join("pack.zip");
-        write_zip(&zip_path, &[("pet.jsonc", b"{}"), ("anim\\a.webm", b"x")]);
+        write_zip(
+            &zip_path,
+            &[
+                ("pet.jsonc", br#"{"animations":{"idle":["a"]}}"#),
+                ("anim\\a.webm", b"x"),
+            ],
+        );
         let dest = root.join("out");
         extract_all(&zip_path, &dest).unwrap();
         assert!(dest.join("anim").join("a.webm").is_file());
@@ -1630,10 +1799,25 @@ mod tests {
     }
 
     #[test]
+    fn diagnoses_absent_idle_and_outfit_actions() {
+        let root = scratch("missing");
+        fs::create_dir_all(root.join("anim")).unwrap();
+        fs::write(root.join("pet.jsonc"),r#"{"animations":{"idle":["stay"],"clicks":["wave"]},"outfits":{"other":{"animations":{"turn":["spin"]}}}}"#).unwrap();
+        fs::write(root.join("anim/other.webm"), "x").unwrap();
+        assert!(validate_pack(&root).is_err());
+        fs::write(root.join("anim/stay.webm"), "x").unwrap();
+        assert_eq!(inspect_pack(&root).unwrap(), vec!["spin", "wave"]);
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
     fn finds_pack_root_in_single_subdirectory() {
         let root = scratch("subdir");
         fs::create_dir_all(root.join("lulu/anim")).unwrap();
-        fs::write(root.join("lulu/pet.jsonc"), "{}").unwrap();
+        fs::write(
+            root.join("lulu/pet.jsonc"),
+            r#"{"animations":{"idle":["a"]}}"#,
+        )
+        .unwrap();
         fs::write(root.join("lulu/anim/a.webm"), "x").unwrap();
         let found = find_pack_root(&root).unwrap();
         assert_eq!(found, root.join("lulu"));
@@ -1759,7 +1943,9 @@ mod tests {
         fs::create_dir_all(&dest).unwrap();
         extract_freellmapi_tarball(&archive_path, &dest).unwrap();
         assert!(dest.join("package/vendor/server-dist/index.js").is_file());
-        assert!(dest.join("package/vendor/node_modules/a/index.js").is_file());
+        assert!(dest
+            .join("package/vendor/node_modules/a/index.js")
+            .is_file());
         assert!(dest.join("package/vendor/LICENSE").is_file());
         assert!(dest.join("package/LICENSE").is_file());
         assert!(dest.join("package/vendor/client-dist/index.html").is_file());

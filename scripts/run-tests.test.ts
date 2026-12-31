@@ -23,6 +23,26 @@ describe("isTestFile", () => {
   });
 });
 
+test("执行清单与实际运行范围一致，跳过生成目录", async () => {
+  const root = mkdtempSync(join(tmpdir(), "bun-test-files-"));
+  try {
+    for (const d of ["out", "coverage", "target", "dist"]) {
+      mkdirSync(join(root, d));
+      writeFileSync(
+        join(root, d, "stale.test.ts"),
+        'throw new Error("ignored directory was executed")',
+      );
+    }
+    writeFileSync(
+      join(root, "included.test.ts"),
+      'import {test,expect} from "bun:test";test("selected",()=>expect(2).toBe(2));',
+    );
+    expect(await runTests(root)).toBe(0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe("collectTestFiles", () => {
   test("skips dependency, build, and hidden directories", () => {
     const root = mkdtempSync(join(tmpdir(), "mcp-toys-"));

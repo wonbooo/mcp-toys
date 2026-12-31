@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchQuotes, type MarketQuoteMap } from './biquote';
+import type { MarketQuoteMap } from './biquote';
+import { globalQuotes as fetchQuotes } from './quotes';
 
 /** 浮层打开时的刷新间隔；biquote 限流很宽，但没必要更密。 */
 const REFRESH_MS = 5000;

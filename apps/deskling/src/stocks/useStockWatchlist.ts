@@ -20,11 +20,13 @@ export function useStockWatchlist() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  const update = useCallback((value: unknown) => {
-    const next = normalizeStockWatchlist(value);
-    writeStockWatchlist(next);
-    setWatchlist(next);
-  }, []);
+  const update = useCallback(
+    (value: unknown) => {
+      const next = normalizeStockWatchlist(value);
+      if (writeStockWatchlist(next, watchlist)) setWatchlist(next);
+    },
+    [watchlist],
+  );
 
   return { watchlist, update };
 }

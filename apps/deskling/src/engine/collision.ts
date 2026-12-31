@@ -53,10 +53,10 @@ export function collidePets(
   let ny = 0;
   let overlap: number;
   if (overlapX < overlapY) {
-    nx = selfCx >= otherCx ? 1 : -1;
+    nx = selfCx > otherCx || (selfCx === otherCx && self.id > other.id) ? 1 : -1;
     overlap = overlapX;
   } else {
-    ny = selfCy >= otherCy ? 1 : -1;
+    ny = selfCy > otherCy || (selfCy === otherCy && self.id > other.id) ? 1 : -1;
     overlap = overlapY;
   }
 

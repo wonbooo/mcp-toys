@@ -121,7 +121,7 @@ pub(crate) fn emit_log(app: &AppHandle, line: &str) {
 
 /// 去掉 JSONC 的 `//` 与 `/* */` 注释（字符串里的不动），用于只读元数据。
 /// 前端有同款 parseJsonc；这里只需足够解析 `name` / `description`。
-fn strip_jsonc_comments(text: &str) -> String {
+pub(crate) fn strip_jsonc_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     let mut in_string = false;

@@ -1,3 +1,4 @@
+import { MessageImage } from './MessageImage';
 import type { RenderedMessage } from './types';
 
 const ACTION_BTN =
@@ -28,10 +29,9 @@ export function ChatMessageView({
       {message.images && message.images.length > 0 && (
         <div className="mb-1 flex flex-wrap gap-1">
           {message.images.map((url, index) => (
-            <img
+            <MessageImage
               key={`${message.id}-img-${index}`}
               src={url}
-              alt="附图"
               className="block max-h-[160px] max-w-full rounded-md"
             />
           ))}
@@ -40,7 +40,7 @@ export function ChatMessageView({
       {message.tools && message.tools.length > 0 && (
         <div className="mb-1 flex flex-wrap gap-1">
           {message.tools.map((tool, index) => (
-            <span
+            <details
               key={`${tool.name}-${index}`}
               title={tool.detail}
               className={`rounded-md px-1.5 py-0.5 text-[10px] ${
@@ -49,9 +49,16 @@ export function ChatMessageView({
                   : 'bg-black/[0.05] text-[rgba(43,43,43,0.6)]'
               }`}
             >
-              {tool.state === 'done' ? '✓ ' : '🔧 '}
-              {tool.name}
-            </span>
+              <summary className="cursor-pointer">
+                {tool.state === 'done'
+                  ? tool.detail?.includes('"ok":false')
+                    ? '未完成 '
+                    : '已返回 '
+                  : '调用 '}
+                {tool.name}
+              </summary>
+              <p className="max-w-full break-all">{tool.detail}</p>
+            </details>
           ))}
         </div>
       )}

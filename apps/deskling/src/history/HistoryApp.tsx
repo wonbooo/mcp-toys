@@ -1,7 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { MessageImage } from '../ui/chat/MessageImage';
 import { loadMemes, memeUrl, parseMeme } from '../ui/chat/memes';
 import { type ChatMessage, stripTags } from '../ui/chat/types';
 
@@ -20,7 +21,7 @@ function timeText(ts: number): string {
 
 function usageText(message: ChatMessage): string {
   const usage = message.usage;
-  if (!usage || !usage.totalTokens) return '';
+  if (!usage?.totalTokens) return '';
   return `${usage.estimated ? '≈ ' : ''}${usage.totalTokens} tokens`;
 }
 
@@ -38,7 +39,27 @@ export function HistoryApp() {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const generation = useRef(0);
+  const active = useRef(pack);
+  active.current = pack;
+  const [undo, setUndo] = useState(false);
+  useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return;
+    const sub = listen<string | null>('history-invalidated', (e) => {
+      if (!e.payload || e.payload === active.current) {
+        generation.current++;
+        setRows([]);
+        setUndo(false);
+        setRevision((v) => v + 1);
+      }
+    });
+    return () => {
+      void sub.then((dispose) => dispose());
+    };
+  }, []);
   const load = useCallback(async () => {
+    if (active.current !== pack) return;
+    const mine = ++generation.current;
     setLoading(true);
     setError('');
     try {
@@ -46,27 +67,29 @@ export function HistoryApp() {
       const memes = await loadMemes();
       const next: Row[] = [];
       for (let index = 0; index < history.length; index += 1) {
-        const message = history[index]!;
-        const urls: string[] = [];
-        for (const name of message.images ?? []) {
-          try {
-            urls.push(await invoke<string>('ai_image', { name }));
-          } catch {
-            /* 图片丢失只显示文字 */
-          }
-        }
+        if (mine !== generation.current) return;
+        const message = history[index];
+        if (!message) continue;
+        const urls: string[] = [...(message.images ?? [])];
         const parsed =
           message.role === 'assistant'
             ? parseMeme(message.content, memes)
             : { text: message.content };
         if (parsed.meme) urls.push(memeUrl(parsed.meme.file));
-        next.push({ ...message, content: parsed.text, index, urls });
+        next.push({
+          ...message,
+          content: [parsed.text, ...(message.receipts ?? [])].join('\n'),
+          index,
+          urls,
+        });
       }
+      if (mine !== generation.current) return;
       setRows(next);
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
       setLoading(false);
+    } catch (reason) {
+      if (mine === generation.current) setError(String(reason));
+    } finally {
+      if (mine === generation.current) setLoading(false);
     }
   }, [pack]);
 
@@ -80,6 +103,10 @@ export function HistoryApp() {
     let alive = true;
     let unlisten: (() => void) | undefined;
     void listen<{ pack: string; name?: string | null }>('history-pack', (event) => {
+      generation.current++;
+      setRows([]);
+      setUndo(false);
+      setStatus('');
       setPack(event.payload.pack || 'lulu');
       setPetName(event.payload.name ?? '');
       setRevision((value) => value + 1);
@@ -106,10 +133,16 @@ export function HistoryApp() {
   };
 
   const removeOne = async (index: number) => {
-    if (busy) return;
+    if (busy || !window.confirm(`删除单条消息？${rows[index]?.content.slice(0, 60) ?? ''}`)) return;
     setBusy(true);
     try {
-      const history = await invoke<ChatMessage[]>('ai_history_delete', { index, pack });
+      const history = await invoke<ChatMessage[]>('ai_history_delete', {
+        index,
+        pack,
+        messageId: rows[index]?.id,
+      });
+      if (active.current !== pack) return;
+      setUndo(true);
       setStatus(`已删除 1 条，剩下 ${history.length} 条。`);
       await load();
     } catch (reason) {
@@ -120,10 +153,17 @@ export function HistoryApp() {
   };
 
   const removeRound = async (index: number) => {
-    if (busy) return;
+    if (busy || !window.confirm(`删除这轮提问和回复？${rows[index]?.content.slice(0, 60) ?? ''}`))
+      return;
     setBusy(true);
     try {
-      const history = await invoke<ChatMessage[]>('ai_history_clear_round', { index, pack });
+      const history = await invoke<ChatMessage[]>('ai_history_clear_round', {
+        index,
+        pack,
+        messageId: rows[index]?.id,
+      });
+      if (active.current !== pack) return;
+      setUndo(true);
       setStatus(`已删除这一轮，剩下 ${history.length} 条。`);
       await load();
     } catch (reason) {
@@ -139,6 +179,7 @@ export function HistoryApp() {
     try {
       await invoke('ai_clear_history', { pack });
       setRows([]);
+      setUndo(false);
       setStatus('聊天记录已清空。');
     } catch (reason) {
       setError(String(reason));
@@ -184,7 +225,7 @@ export function HistoryApp() {
               const roundStart = isUser && (position === 0 || rows[position - 1]?.role !== 'user');
               return (
                 <div
-                  key={`${row.index}-${row.ts}`}
+                  key={row.id}
                   className={`group flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                 >
                   <div className="mb-1 flex items-center gap-2 text-[11px] text-[rgba(43,43,43,0.35)]">
@@ -202,10 +243,9 @@ export function HistoryApp() {
                     {row.urls.length > 0 && (
                       <div className="mb-2 flex flex-wrap gap-1.5">
                         {row.urls.map((url, imageIndex) => (
-                          <img
+                          <MessageImage
                             key={`${row.index}-img-${imageIndex}`}
                             src={url}
-                            alt="附图"
                             className="max-h-[220px] max-w-full rounded-lg"
                           />
                         ))}
@@ -213,7 +253,7 @@ export function HistoryApp() {
                     )}
                     {stripTags(row.content) || '（空）'}
                   </div>
-                  <div className="mt-1 flex gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
+                  <div className="mt-1 flex gap-1.5 opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                     <button
                       type="button"
                       className="rounded-md px-1.5 py-0.5 text-[11px] text-[rgba(43,43,43,0.4)] hover:bg-black/[0.05] hover:text-[#d94f3d]"
@@ -242,6 +282,23 @@ export function HistoryApp() {
 
       <footer className="flex h-[44px] shrink-0 items-center gap-3 border-t border-black/[0.07] bg-white/60 px-5 text-[11px] text-[rgba(43,43,43,0.45)]">
         <span className="min-w-0 flex-1 truncate">{status || '悬停消息可删除单条或整轮。'}</span>
+        {undo && (
+          <button
+            type="button"
+            className="cute-btn"
+            onClick={() =>
+              void invoke('ai_history_undo', { pack })
+                .then(() => {
+                  setUndo(false);
+                  setStatus('已撤销删除');
+                  return load();
+                })
+                .catch((e) => setError(String(e)))
+            }
+          >
+            撤销删除
+          </button>
+        )}
         <button type="button" className="cute-btn" onClick={() => void load()}>
           刷新
         </button>

@@ -48,7 +48,7 @@ bun pipeline/cli.ts <命令> [--pack lulu] [--force] [--no-install]
 
 选项：
 
-- `--pack <id>`：宠物包 id，默认 `default`，对应 `public/pets/<id>/`。
+- `--pack <id>`：宠物包 id，默认 `lulu`，对应 `public/pets/<id>/`。
 - `--force`：忽略已有产物全部重做；默认按「输出存在且比源新」跳过。
 - `--no-install`：`encode` 只写 `step04/`，不复制到 `public/pets/<pack>/anim/`。
 

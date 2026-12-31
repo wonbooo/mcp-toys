@@ -1,7 +1,9 @@
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
-import type { Todo, TodoStore } from '../../types';
+import type { Schedule, Todo, TodoMeta, TodoStore } from '../../types';
 import { DuePicker } from './DuePicker';
+import { Calendar, filterTodos, TaskDetail, TaskFields } from './TaskFields';
 import { dueLabel, metaLabel, type TodoUrgency, todoUrgency } from './todo-format';
+import { nextReminderAt, parseDue } from './todo-policy';
 
 const URGENCY_CLASS: Record<TodoUrgency, string> = {
   overdue: 'text-[#d94f3d]',
@@ -15,6 +17,12 @@ const ARM_DELETE_MS = 2500;
 
 /** 待办面板：正文 + 到期；未完成在前；支持编辑、拖动手动排序、两段删除。 */
 export function TodoView({ store, active }: { store: TodoStore; active: boolean }) {
+  const [mode, filter] = useState('open');
+  const [query, search] = useState('');
+  const [day, setDay] = useState('');
+  const [limit, more] = useState(60);
+  const [editMeta, change] = useState<TodoMeta>();
+  const [schedule, setSchedule] = useState<Schedule>({});
   const [text, setText] = useState('');
   const [dueAt, setDueAt] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -28,6 +36,22 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<{ id: string; after: boolean } | null>(null);
 
+  const rows = filterTodos(store.items, query, mode, day, now);
+  const bulk = (action: 'remove' | 'finish' | 'reopen') => {
+    if (
+      window.confirm(
+        '确认' +
+          { remove: '永久删除', finish: '完成', reopen: '恢复' }[action] +
+          '筛选结果中的 ' +
+          rows.length +
+          ' 项？',
+      )
+    )
+      store.bulk(
+        rows.map((t) => t.id),
+        action,
+      );
+  };
   const inputRef = useRef<HTMLInputElement>(null);
   const dueBtnRef = useRef<HTMLButtonElement>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
@@ -85,7 +109,17 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
       setError('这个时间已经过去了，换一个吧');
       return;
     }
-    store.add(trimmed, dueAt);
+    const parsed = dueAt === null ? parseDue(trimmed) : null;
+    if (parsed && parsed.dueAt <= Date.now()) {
+      setError('识别的时间已过，请重新选择');
+      return;
+    }
+    if (schedule.meta?.source && !schedule.meta.source.id.trim()) {
+      setError('请填写来源编号');
+      return;
+    }
+    if (!store.add(parsed?.text ?? trimmed, parsed?.dueAt ?? dueAt, schedule)) return;
+    setSchedule({});
     setText('');
     setDueAt(null);
     setPickerOpen(false);
@@ -110,6 +144,7 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
   const startEdit = (todo: Todo): void => {
     setEditingId(todo.id);
     setEditText(todo.text);
+    change(todo.meta);
     setEditDue(todo.dueAt);
     setEditPicker(false);
     setError('');
@@ -127,11 +162,19 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
       editInputRef.current?.focus();
       return;
     }
-    if (editDue !== null && editDue < Date.now()) {
+    if (editMeta?.source && !editMeta.source.id.trim()) {
+      setError('请填写来源编号');
+      return;
+    }
+    if (
+      editDue !== null &&
+      editDue < Date.now() &&
+      store.items.find((t) => t.id === editingId)?.dueAt !== editDue
+    ) {
       setError('这个时间已经过去了，换一个吧');
       return;
     }
-    store.update(editingId, { text: trimmed, dueAt: editDue });
+    store.update(editingId, { meta: editMeta, text: trimmed, dueAt: editDue });
     setEditingId(null);
     setEditPicker(false);
     setError('');
@@ -188,7 +231,7 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
         return pointer.clientY >= rect.top && pointer.clientY <= rect.bottom;
       });
       const moved = Math.abs(pointer.clientY - origin) > 6;
-      if (moved && hit && hit.dataset.todoId && hit.dataset.todoId !== id) {
+      if (moved && hit?.dataset.todoId && hit.dataset.todoId !== id) {
         const rect = hit.getBoundingClientRect();
         moveTo(id, hit.dataset.todoId, pointer.clientY > rect.top + rect.height / 2);
       }
@@ -238,6 +281,65 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
           添加
         </button>
       </form>
+      <details className="text-xs mb-1">
+        <summary className="cursor-pointer">
+          {dueAt
+            ? new Date(dueAt).toLocaleString()
+            : parseDue(text)
+              ? `已识别 ${new Date(parseDue(text)?.dueAt ?? 0).toLocaleString()}`
+              : '分类、子任务与提醒设置'}
+        </summary>
+        <TaskFields value={schedule.meta} change={(meta) => setSchedule({ ...schedule, meta })} />
+        <div className="flex flex-wrap items-center gap-2 py-1">
+          <button type="button" onClick={() => setDueAt(Date.now() + 600000)}>
+            10 分钟后
+          </button>
+          <button type="button" onClick={() => setDueAt(new Date().setHours(18, 0, 0, 0))}>
+            今天 18 点
+          </button>
+          <button type="button" onClick={() => setDueAt(new Date().setHours(33, 0, 0, 0))}>
+            明早 9 点
+          </button>
+          <select
+            aria-label="提前提醒"
+            value={schedule.aheadMinutes ?? 0}
+            onChange={(e) => setSchedule({ ...schedule, aheadMinutes: Number(e.target.value) })}
+          >
+            <option value="0">准时</option>
+            <option value="5">提前 5 分钟及准时</option>
+            <option value="30">提前半小时及准时</option>
+          </select>
+          <select
+            aria-label="逾期提醒"
+            value={schedule.repeatMinutes ?? -1}
+            onChange={(e) =>
+              setSchedule({
+                ...schedule,
+                repeatMinutes: Number(e.target.value) < 0 ? null : Number(e.target.value),
+              })
+            }
+          >
+            <option value="-1">逾期逐渐减少</option>
+            <option value="0">逾期不重复</option>
+            <option value="60">每小时提醒</option>
+          </select>
+          <select
+            aria-label="重复任务"
+            value={schedule.recurrence ?? ''}
+            onChange={(e) =>
+              setSchedule({
+                ...schedule,
+                recurrence: (e.target.value || null) as Schedule['recurrence'],
+              })
+            }
+          >
+            <option value="">仅一次</option>
+            <option value="daily">每天</option>
+            <option value="weekly">每周</option>
+            <option value="monthly">每月</option>
+          </select>
+        </div>
+      </details>
 
       {pickerOpen && (
         <DuePicker
@@ -273,6 +375,36 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
         />
       )}
 
+      <div className="flex gap-1 text-xs">
+        <input
+          className="cute-input min-w-0 flex-1"
+          placeholder="搜索待办、分类、来源"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        <select
+          aria-label="待办视图"
+          value={mode}
+          onChange={(e) => {
+            filter(e.target.value);
+            more(60);
+          }}
+        >
+          <option value="open">进行中 {store.pending}</option>
+          <option value="high">高优先</option>
+          <option value="priority">按优先级</option>
+          <option value="overdue">已逾期</option>
+          <option value="archive">归档 {store.items.length - store.pending}</option>
+        </select>
+        <button
+          type="button"
+          disabled={!rows.length}
+          onClick={() => bulk(mode === 'archive' ? 'reopen' : 'finish')}
+        >
+          {mode === 'archive' ? '恢复' : '完成'} {rows.length} 项
+        </button>
+      </div>
+      <Calendar rows={filterTodos(store.items, query, mode, '', now)} day={day} set={setDay} />
       {(error || store.error) && (
         <div
           id="todo-error"
@@ -287,12 +419,12 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
         id="todo-list"
         className="cute-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto"
       >
-        {store.items.length === 0 ? (
+        {rows.length === 0 ? (
           <div className="rounded-xl border border-dashed border-black/10 px-4 py-3 text-[14px] text-[rgba(43,43,43,0.4)]">
-            还没有待办。记一件要做的事，到点我会提醒你～
+            当前视图没有匹配的待办。
           </div>
         ) : (
-          store.items.map((todo) => {
+          rows.slice(0, limit).map((todo) => {
             const urgency = todoUrgency(todo.dueAt, now);
             const armed = armedId === todo.id;
             const editing = editingId === todo.id;
@@ -351,10 +483,13 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
                         value={editText}
                         onChange={(event) => setEditText(event.target.value)}
                         onKeyDown={(event) => {
+                          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+                            return;
                           if (event.key === 'Enter') {
                             event.preventDefault();
                             saveEdit();
                           } else if (event.key === 'Escape') {
+                            event.stopPropagation();
                             setEditingId(null);
                             setEditPicker(false);
                           }
@@ -370,6 +505,7 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
                         {editDue !== null ? dueLabel(editDue, now) : '无期限'}
                       </button>
                     </div>
+                    <TaskFields value={editMeta} change={change} />
                     <div className="mt-1 flex gap-1.5">
                       <button
                         type="button"
@@ -410,7 +546,44 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
                       }`}
                     >
                       {metaLabel(todo, now)}
+                      {todo.reminders?.length ? (
+                        <span
+                          title={todo.reminders
+                            .map(
+                              (r) =>
+                                `${{ ahead: '提前', deadline: '到期', snooze: '稍后', overdue: '逾期' }[r.kind]} · ${new Date(r.deliveredAt).toLocaleString()}`,
+                            )
+                            .join('\n')}
+                        >
+                          {' '}
+                          · 已提醒 {todo.reminders.length} 次
+                        </span>
+                      ) : null}
+                      {nextReminderAt(todo, now)
+                        ? ` · 提醒 ${new Date(nextReminderAt(todo, now) ?? 0).toLocaleString()}`
+                        : null}
                     </div>
+                    <TaskDetail todo={todo} change={(meta) => store.update(todo.id, { meta })} />
+                    {!todo.done && todo.dueAt !== null && todo.dueAt <= now && (
+                      <div className="flex gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            store.update(todo.id, { snoozeUntil: Date.now() + 600000 })
+                          }
+                        >
+                          稍后 10 分钟
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            store.update(todo.id, { snoozeUntil: new Date().setHours(24, 0, 0, 0) })
+                          }
+                        >
+                          今天不再提醒
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -419,7 +592,7 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
                     {!todo.done && (
                       <button
                         type="button"
-                        aria-label={'编辑：' + todo.text}
+                        aria-label={`编辑：${todo.text}`}
                         title="编辑"
                         className="rounded-md px-1 py-0.5 text-[12px] leading-none text-[rgba(43,43,43,0.28)] hover:bg-black/[0.05] hover:text-[#4a7dff]"
                         onClick={() => startEdit(todo)}
@@ -429,7 +602,7 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
                     )}
                     <button
                       type="button"
-                      aria-label={'删除：' + todo.text}
+                      aria-label={`删除：${todo.text}`}
                       className={`rounded-md px-1.5 py-0.5 text-[12px] leading-none ${
                         armed
                           ? 'bg-[rgba(217,79,61,0.12)] text-[#d94f3d]'
@@ -448,6 +621,11 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
       </div>
 
       <div className="flex shrink-0 items-center gap-2 text-[12px]">
+        {rows.length > limit && (
+          <button type="button" onClick={() => more((v) => v + 60)}>
+            显示更多
+          </button>
+        )}
         {manual ? (
           <button
             type="button"
@@ -465,9 +643,10 @@ export function TodoView({ store, active }: { store: TodoStore; active: boolean 
           id="todo-clear-done"
           type="button"
           className="rounded px-2 py-0.5 text-[rgba(43,43,43,0.45)] hover:bg-black/[0.05] hover:text-[#2b2b2b]"
-          onClick={store.clearDone}
+          disabled={!rows.length}
+          onClick={() => bulk('remove')}
         >
-          清除已完成
+          删除筛选项
         </button>
       </div>
     </div>

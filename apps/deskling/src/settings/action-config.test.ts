@@ -55,6 +55,13 @@ describe('addAction', () => {
   });
 });
 
+test('删除基本动作时检查其它服装的待机引用', () => {
+  const base = config();
+  base.outfits = { other: { animations: { idle: ['click1'] } } };
+  const result = removeAction(base, 'click1');
+  expect(referencedActions(result.config).has('click1')).toBe(true);
+});
+
 describe('removeAction', () => {
   test('从所有池删除并标记文件可删', () => {
     const result = removeAction(config(), 'c1');

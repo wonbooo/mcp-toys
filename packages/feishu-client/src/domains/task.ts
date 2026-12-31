@@ -1,6 +1,7 @@
+import { FeishuError } from "../errors.ts";
 import type { FeishuHttpClient } from "../http.ts";
 import { formatTimestamp, toEpochMillis } from "../time.ts";
-import { asArray, asString, isRecord, type Raw } from "../util.ts";
+import { asArray, asNumber, asString, isRecord, type Raw } from "../util.ts";
 
 export type TaskMemberRole = "assignee" | "follower";
 
@@ -93,20 +94,10 @@ export class TaskApi {
       { query: { user_id_type: "open_id" }, tokenType: "user" },
     );
     const task = isRecord(data.task) ? data.task : undefined;
-    if (!task) {
-      return {
-        taskGuid: "",
-        summary: input.summary,
-        description: input.description,
-        due: input.due ? formatTimestamp(toEpochMillis(input.due)) : undefined,
-        isAllDay: input.due ? input.isAllDay === true : undefined,
-        completed: false,
-        members: (input.members ?? []).map((member) => ({
-          id: member.id,
-          role: member.role,
-        })),
-      };
-    }
+    if (!task || !asString(task.guid ?? task.task_id))
+      throw new FeishuError("未返回任务 ID，写入结果未知，请核对任务列表后再操作。", {
+        kind: "api",
+      });
     return normalizeTask(task);
   }
 
@@ -121,22 +112,21 @@ export class TaskApi {
       { query: { user_id_type: "open_id" }, tokenType: "user" },
     );
     const task = isRecord(data.task) ? data.task : undefined;
-    if (!task) {
-      return {
-        taskGuid,
-        summary: "",
-        completed,
-        completedAt: completed ? new Date(Number(completedAt)).toISOString() : undefined,
-        members: [],
-      };
-    }
+    if (!task || !asString(task.guid ?? task.task_id))
+      throw new FeishuError("未返回任务 ID，写入结果未知，请核对任务列表后再操作。", {
+        kind: "api",
+      });
     return normalizeTask(task);
   }
 }
 
+function timeField(value: unknown) {
+  return asString(value) ?? asNumber(value)?.toString();
+}
+
 function normalizeTask(raw: Raw): TaskSummary {
   const due = isRecord(raw.due) ? raw.due : undefined;
-  const dueTimestamp = due ? asString(due.timestamp) : undefined;
+  const dueTimestamp = due ? timeField(due.timestamp) : undefined;
   const hasDue = Boolean(dueTimestamp && dueTimestamp !== "0");
   const completedAt = normalizeCompletedAt(raw.completed_at);
 
@@ -157,13 +147,13 @@ function normalizeTask(raw: Raw): TaskSummary {
       })),
     status: asString(raw.status),
     url: asString(raw.url),
-    createdAt: formatTimestamp(asString(raw.created_at)),
-    updatedAt: formatTimestamp(asString(raw.updated_at)),
+    createdAt: formatTimestamp(timeField(raw.created_at)),
+    updatedAt: formatTimestamp(timeField(raw.updated_at)),
   };
 }
 
 function normalizeCompletedAt(value: unknown): string | undefined {
-  const text = asString(value);
+  const text = timeField(value);
   if (!text || text === "0") return undefined;
   return formatTimestamp(text);
 }

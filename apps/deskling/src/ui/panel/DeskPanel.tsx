@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import {
   type ChangeEvent,
   type ClipboardEvent,
@@ -14,7 +15,10 @@ import type { AppSettings } from '../../settings/types';
 import type { EnvironmentStore, TodoStore } from '../../types';
 import { useStt } from '../../voice/useStt';
 import { ChatMessageView } from '../chat/ChatMessageView';
+import type { ChatDraft } from '../chat/ChatWindow';
+import { memoryCandidate, planContext } from '../chat/context';
 import { loadMemes, type MemeInfo, memeUrl, parseMeme } from '../chat/memes';
+import { previewRequest, type Snapshot } from '../chat/preview';
 import {
   type AiEvent,
   type ChatMessage,
@@ -43,6 +47,9 @@ const HEAD_BTN =
 
 export function DeskPanel({
   open,
+  standalone = false,
+  initial,
+  owner,
   config,
   settings,
   voice,
@@ -59,6 +66,9 @@ export function DeskPanel({
   marketLine,
 }: {
   open: boolean;
+  standalone?: boolean;
+  initial?: ChatDraft;
+  owner?: string;
   config: PetConfig;
   settings: AppSettings;
   voice: VoiceApi;
@@ -71,23 +81,24 @@ export function DeskPanel({
   onWorkStatus: (status: WorkStatus | null) => void;
   onNotify: (title: string, body: string) => void;
   todos: TodoStore;
-  environment: EnvironmentStore;
+  environment: Pick<EnvironmentStore, 'facts'>;
   marketLine: string;
 }) {
   const [messages, setMessages] = useState<RenderedMessage[]>([]);
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(initial?.input ?? '');
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [pendingImages, setPendingImages] = useState<string[]>([]);
+  const [pendingImages, setPendingImages] = useState<string[]>(initial?.images ?? []);
   const [memes, setMemes] = useState<MemeInfo[]>([]);
 
   const logEl = useRef<HTMLDivElement>(null);
   const inputEl = useRef<HTMLTextAreaElement>(null);
   const fileEl = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
+  const activeRequest = useRef<string | null>(null);
   const stoppingRef = useRef(false);
   const streamRef = useRef('');
-  const pendingRef = useRef<string[]>([]);
+  const pendingRef = useRef<string[]>(initial?.images ?? []);
 
   const log = useCallback(
     (tag: string, data: Record<string, unknown>) => {
@@ -106,7 +117,7 @@ export function DeskPanel({
 
   const scroll = useCallback(() => {
     const el = logEl.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && follow.current) el.scrollTop = el.scrollHeight;
   }, []);
   useEffect(() => {
     void loadMemes().then(setMemes);
@@ -114,6 +125,7 @@ export function DeskPanel({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: messages 用来在消息更新时触发滚动
   useEffect(() => {
+    if (!follow.current) setUnread(true);
     scroll();
   }, [messages, scroll]);
 
@@ -161,7 +173,7 @@ export function DeskPanel({
         addPending(url);
         log('image-attach', { bytes: url.length, count: pendingRef.current.length });
       } catch (error) {
-        addError('读取图片失败：' + String(error));
+        addError(`读取图片失败：${String(error)}`);
       }
     },
     [addError, addPending, log],
@@ -182,7 +194,7 @@ export function DeskPanel({
       if (!items) return;
       for (let index = 0; index < items.length; index += 1) {
         const item = items[index];
-        if (item && item.type.startsWith('image/')) {
+        if (item?.type.startsWith('image/')) {
           const file = item.getAsFile();
           if (file) {
             event.preventDefault();
@@ -204,8 +216,158 @@ export function DeskPanel({
     [attachFile],
   );
 
+  const [only, setOnly] = useState(initial?.only ?? false);
+  const [expanded, setExpanded] = useState(standalone);
+  const session = useRef({
+    config,
+    draft: { input, images: pendingImages, only },
+    marketLine,
+    foreground,
+    facts: environment.facts,
+  });
+  session.current = {
+    config,
+    draft: { input, images: pendingImages, only },
+    marketLine,
+    foreground,
+    facts: environment.facts,
+  };
+  const bus = useRef<BroadcastChannel | null>(null);
+  const [historyRevision, reloadHistory] = useState(0);
+  const [unread, setUnread] = useState(false);
+  useEffect(() => {
+    if (!owner || typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(`deskling-chat-${owner}-${config.pack}`);
+    bus.current = channel;
+    channel.onmessage = (e) => {
+      const value = e.data;
+      if (value.kind === 'changed' && !busyRef.current) reloadHistory((v) => v + 1);
+      if (!standalone && value.kind === 'action') playAction(value.name);
+      if (!standalone && value.kind === 'ready')
+        channel.postMessage({ kind: 'session', value: session.current });
+      if (value.kind === 'draft' && !busyRef.current) {
+        setInput(value.input);
+        setOnly(value.only);
+        if (
+          value.images.length !== pendingRef.current.length ||
+          value.images.some((url: string, i: number) => url !== pendingRef.current[i])
+        )
+          syncPending(value.images);
+      }
+    };
+    return () => {
+      channel.close();
+      bus.current = null;
+    };
+  }, [owner, config.pack, standalone, playAction, syncPending]);
+  useEffect(() => {
+    if (standalone) bus.current?.postMessage({ kind: 'draft', input, only, images: pendingImages });
+  }, [standalone, input, only, pendingImages]);
+  useEffect(() => {
+    if (!standalone && owner && open)
+      bus.current?.postMessage({ kind: 'draft', input, only, images: pendingImages });
+  }, [open, owner, standalone, input, only, pendingImages]);
+
+  const [operation, setOperation] = useState<{ text: string; id: string; stamp: number } | null>(
+    null,
+  );
+  const [summary, setSummary] = useState('');
+  const [snapshot, bind] = useState<Snapshot>();
+  const sequence = useRef(0);
+  const generation = useRef(0);
+  const [preparing, prepare] = useState(false);
+  const setPreview = useCallback((_empty: string) => {
+    sequence.current++;
+    bind(undefined);
+    prepare(false);
+  }, []);
+  const preview = snapshot?.description;
+  useEffect(() => {
+    if (!isDesktop) return;
+    const invalidate = (e: { payload: string | null }) => {
+      if (e.payload && e.payload !== config.pack) return;
+      generation.current++;
+      setPreview('');
+      setMessages([]);
+      setSummary('');
+      setUndo('');
+      localIds.current.clear();
+      setCandidate('');
+      setRetry(null);
+      reloadHistory((v) => v + 1);
+    };
+    const sub = listen<string | null>('history-invalidated', invalidate);
+    const edited = listen<string | null>('history-edited', invalidate);
+    return () => {
+      void edited.then((dispose) => dispose());
+      void sub.then((dispose) => dispose());
+    };
+  }, [isDesktop, config.pack, setPreview]);
+  const [candidate, setCandidate] = useState('');
+  const [undo, setUndo] = useState('');
+  const [retry, setRetry] = useState<{ text: string; images: string[]; only: boolean } | null>(
+    null,
+  );
+  const follow = useRef(true);
+  const localIds = useRef(new Set<string>());
+  const plan = planContext(settings, only);
+  useEffect(() => {
+    if (!settings.behavior.longTermMemory || only) setCandidate('');
+  }, [settings.behavior.longTermMemory, only]);
+  const context = useCallback(
+    async (visibleText: string) => {
+      const plan = planContext(settings, only);
+      if (only) return { plan, system: '只按当前这条消息回答。' };
+      const foregroundLine =
+        foreground && plan.foreground
+          ? `主人现在的前台应用：${foreground.process}${
+              settings.pet.foreground.shareTitle && foreground.title
+                ? `（${foreground.title}）`
+                : ''
+            }。`
+          : '';
+      const memories = plan.memories
+        ? await invoke<MemoryEntry[]>('memory_search', { query: visibleText, limit: 6 }).catch(
+            () => [],
+          )
+        : [];
+      const memoryBlock =
+        memories.length > 0
+          ? `\n\n【长期记忆】你记得这些（可能和当前对话相关；合适时自然使用，不要逐条复述）：\n${memories
+              .map((memory) => `- ${memory.text}`)
+              .join('\n')}`
+          : '';
+      const system = systemPrompt(
+        config,
+        plan.todos ? todos.items : [],
+        plan.weather ? environment.facts : null,
+        settings.chat.memes ? memes : [],
+        plan.toolsEnabled,
+        foregroundLine,
+        plan.memories,
+        plan.market ? marketLine : '',
+      );
+
+      return { plan, system: system + memoryBlock };
+    },
+    [settings, only, foreground, config, todos.items, environment.facts, memes, marketLine],
+  );
+  const saveMemory = async () => {
+    if (!plan.memories || !candidate.trim()) return;
+    try {
+      const entry = await invoke<MemoryEntry>('memory_add', {
+        text: candidate.trim(),
+        source: 'manual',
+      });
+      setCandidate('');
+      setUndo(entry.id);
+    } catch (e) {
+      addError(String(e));
+    }
+  };
   const send = useCallback(async () => {
-    if (busyRef.current) return;
+    if (busyRef.current || preparing) return;
+    const current = generation.current;
     const text = input.trim();
     const images = [...pendingRef.current];
     if (!text && images.length === 0) return;
@@ -215,11 +377,30 @@ export function DeskPanel({
     }
     const visibleText = text || '看看这个';
 
+    if (
+      snapshot &&
+      (snapshot.pack !== config.pack ||
+        snapshot.text !== visibleText ||
+        JSON.stringify(snapshot.images) !== JSON.stringify(images) ||
+        JSON.stringify(snapshot.plan) !== JSON.stringify(planContext(settings, only)))
+    ) {
+      setPreview('');
+      addError('预览后内容或权限已变化，请重新查看');
+      return;
+    }
     voice.stop();
+    follow.current = true;
+    setPreview('');
+    setRetry(null);
+    setOnly(false);
     setInput('');
     syncPending([]);
     const userId = newId();
     const assistantId = newId();
+    localIds.current.add(userId);
+    localIds.current.add(assistantId);
+    let changed = false;
+    let frame: number | undefined;
     setMessages((prev) => [
       ...prev,
       {
@@ -243,13 +424,35 @@ export function DeskPanel({
       channel.onmessage = (event) => {
         if (event.kind === 'delta' && !stoppingRef.current) {
           streamRef.current += event.text;
-          const clean = stripTags(streamRef.current) || '…';
-          setMessages((prev) =>
-            prev.map((message) =>
-              message.id === assistantId ? { ...message, text: clean } : message,
-            ),
-          );
+          if (frame === undefined)
+            frame = requestAnimationFrame(() => {
+              frame = undefined;
+              const clean = stripTags(streamRef.current) || '…';
+              setMessages((prev) =>
+                prev.map((message) =>
+                  message.id === assistantId && message.pending
+                    ? { ...message, text: clean }
+                    : message,
+                ),
+              );
+            });
         } else if (event.kind === 'tool') {
+          if (event.state === 'done' && ['add_todo', 'complete_todo'].includes(event.name)) {
+            try {
+              const receipt = JSON.parse(event.detail || '{}');
+              if (receipt.ok && receipt.todo) {
+                changed = true;
+                setOperation({
+                  ...receipt.todo,
+                  text: (event.name === 'add_todo' ? '已新增 ' : '已完成 ') + receipt.todo.text,
+                });
+                void todos.refresh();
+              }
+            } catch {
+              changed = true;
+              void todos.refresh();
+            }
+          }
           onWorkStatus(event.state === 'call' ? 'working' : 'result');
           setMessages((prev) =>
             prev.map((message) =>
@@ -266,49 +469,40 @@ export function DeskPanel({
           );
         }
       };
-      const foregroundLine =
-        foreground && settings.pet.foreground.enabled
-          ? `主人现在的前台应用：${foreground.process}${
-              settings.pet.foreground.shareTitle && foreground.title
-                ? `（${foreground.title}）`
-                : ''
-            }。`
-          : '';
-      const memories = settings.behavior.longTermMemory
-        ? await invoke<MemoryEntry[]>('memory_search', { query: visibleText, limit: 6 }).catch(
-            () => [],
-          )
-        : [];
-      const memoryBlock =
-        memories.length > 0
-          ? `\n\n【长期记忆】你记得这些（可能和当前对话相关；合适时自然使用，不要逐条复述）：\n${memories
-              .map((memory) => `- ${memory.text}`)
-              .join('\n')}`
-          : '';
-      const system = systemPrompt(
-        config,
-        todos.items,
-        environment.facts,
-        settings.chat.memes ? memes : [],
-        settings.chat.tools,
-        foregroundLine,
-        settings.behavior.longTermMemory,
-        marketLine,
-      );
+      const { system, plan } = snapshot ?? (await context(visibleText));
+      if (current !== generation.current) return;
+      if (stoppingRef.current) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId ? { ...m, pending: false, text: '已停止发送' } : m,
+          ),
+        );
+        setRetry({ text, images, only });
+        onWorkStatus(null);
+        return;
+      }
+      activeRequest.current = assistantId;
       const result = await invoke<ChatResult>('ai_chat', {
+        requestId: assistantId,
+        previewRevision: snapshot?.previewRevision,
+        settingsRevision: snapshot?.settingsRevision,
+        modelRevision: snapshot?.modelRevision,
         onEvent: channel,
         pack: config.pack,
         message: visibleText,
-        system: system + memoryBlock,
-        memoryRounds: settings.behavior.memoryRounds,
+        system,
         images,
-        historyImages: settings.chat.historyImages,
-        maxHistoryImages: settings.chat.maxHistoryImages,
-        toolsEnabled: settings.chat.tools,
+        ...plan,
       });
+      if (current !== generation.current) return;
+      bus.current?.postMessage({ kind: 'changed' });
+      const pair = result.history.slice(-2);
+      for (const m of pair) localIds.current.add(m.id);
       const memePool = settings.chat.memes ? await loadMemes() : [];
       const parsed = parseMeme(result.text, memePool);
       const clean = stripTags(parsed.text);
+      if (result.todosChanged && clean.includes('后续回复失败'))
+        setSummary(pair[1]?.receipts?.join('\n') ?? '');
       const finalText = result.cancelled
         ? clean
           ? `${clean}\n（已停止）`
@@ -318,16 +512,19 @@ export function DeskPanel({
         : clean || (parsed.meme ? '' : '（空回复）');
       setMessages((prev) =>
         prev.map((message) =>
-          message.id === assistantId
-            ? {
-                ...message,
-                text: finalText,
-                images: parsed.meme ? [memeUrl(parsed.meme.file)] : message.images,
-                pending: false,
-                actions: true,
-                usage: result.usage,
-              }
-            : message,
+          message.id === userId
+            ? { ...message, id: pair[0]?.id ?? userId }
+            : message.id === assistantId
+              ? {
+                  ...message,
+                  id: pair[1]?.id ?? assistantId,
+                  text: finalText,
+                  images: parsed.meme ? [memeUrl(parsed.meme.file)] : message.images,
+                  pending: false,
+                  actions: true,
+                  usage: result.usage,
+                }
+              : message,
         ),
       );
       if (!result.cancelled) {
@@ -335,15 +532,7 @@ export function DeskPanel({
         if (!document.hasFocus()) {
           onNotify(`${config.name} 回复了`, clean.slice(0, 100) || '打开聊天面板看看');
         }
-        if (settings.behavior.longTermMemory) {
-          const tagged = parseMemories(result.text).slice(0, 5);
-          const explicit = tagged.length === 0 && /记住|记一下|别忘了/.test(visibleText);
-          const texts = explicit ? [visibleText.slice(0, 200)] : tagged;
-          for (const text of texts) {
-            void invoke('memory_add', { text, source: explicit ? 'user' : 'ai' }).catch(() => {});
-          }
-          if (texts.length > 0) log('memory-add', { count: texts.length, explicit });
-        }
+        if (plan.memories) setCandidate(memoryCandidate(visibleText, parseMemories(result.text)));
         const action = parseAction(result.text, config.animations.clicks);
         if (action) playAction(action);
         if (clean && voiceOnRef.current && speakChatRef.current) void voice.speak(clean);
@@ -353,17 +542,24 @@ export function DeskPanel({
       if (result.todosChanged) todos.refresh();
       log('chat-done', { cancelled: result.cancelled, chars: clean.length });
     } catch (error) {
+      if (current !== generation.current) return;
       const message = error instanceof Error ? error.message : String(error);
       setMessages((prev) =>
         prev.map((item) =>
           item.id === assistantId
-            ? { ...item, text: '出错了：' + message, error: true, pending: false }
+            ? { ...item, text: `出错了：${message}`, error: true, pending: false }
             : item,
         ),
       );
+      if (changed) {
+        void todos.refresh();
+        addError('工具已运行，请先核对待办，避免重复执行');
+      } else setRetry({ text, images, only });
       onWorkStatus('error');
       log('chat-error', { message });
     } finally {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      activeRequest.current = null;
       busyRef.current = false;
       stoppingRef.current = false;
       setBusy(false);
@@ -382,11 +578,12 @@ export function DeskPanel({
     onWorkStatus,
     onNotify,
     settings,
-    foreground,
-    memes,
+    only,
+    context,
+    snapshot,
+    preparing,
+    setPreview,
     todos,
-    environment.facts,
-    marketLine,
   ]);
 
   const stop = useCallback(async () => {
@@ -395,7 +592,7 @@ export function DeskPanel({
     setStopping(true);
     voice.stop();
     try {
-      await invoke('ai_cancel');
+      if (activeRequest.current) await invoke('ai_cancel', { requestId: activeRequest.current });
     } catch {
       /* 命令失败时等流自然结束 */
     }
@@ -403,6 +600,7 @@ export function DeskPanel({
 
   // 打开时加载历史；关闭时收设置面板、停朗读。
   useEffect(() => {
+    void historyRevision;
     if (!open) {
       voice.stop();
       return;
@@ -411,41 +609,51 @@ export function DeskPanel({
     let alive = true;
     void (async () => {
       try {
+        const atStart = new Set<string>();
+        if (busyRef.current) for (const id of localIds.current) atStart.add(id);
+        const existing = new Set(localIds.current);
         const history = await invoke<ChatMessage[]>('ai_history', { pack: config.pack });
         const memePool = settings.chat.memes ? await loadMemes() : [];
         const rendered: RenderedMessage[] = [];
         for (let index = 0; index < history.length; index += 1) {
-          const message = history[index]!;
-          const urls: string[] = [];
-          for (const name of message.images ?? []) {
-            try {
-              urls.push(await invoke<string>('ai_image', { name }));
-            } catch {
-              /* 图片文件丢了就只显示文字 */
-            }
-          }
+          const message = history[index];
+          if (!message) continue;
+          const urls: string[] = [...(message.images ?? [])];
           const parsed =
             message.role === 'assistant'
               ? parseMeme(message.content, memePool)
               : { text: message.content };
           if (parsed.meme) urls.push(memeUrl(parsed.meme.file));
           rendered.push({
-            id: `h-${index}-${message.ts}`,
+            id: message.id,
             role: message.role,
-            text: stripTags(parsed.text),
+            text: [stripTags(parsed.text), ...(message.receipts ?? [])].join('\n'),
             images: urls.length > 0 ? urls : undefined,
             actions: message.role === 'assistant',
             usage: message.usage,
           });
         }
-        if (alive) setMessages(rendered);
+        if (!alive) return;
+        const persisted = new Set(history.map((m) => m.id));
+        setMessages((prev) => [
+          ...rendered,
+          ...prev.filter(
+            (m) =>
+              !persisted.has(m.id) &&
+              (atStart.has(m.id) ||
+                m.pending ||
+                m.error ||
+                (localIds.current.has(m.id) && !existing.has(m.id))),
+          ),
+        ]);
       } catch (error) {
         if (alive) {
-          setMessages([
+          setMessages((prev) => [
+            ...prev,
             {
               id: newId(),
               role: 'assistant',
-              text: '读取聊天记录失败：' + String(error),
+              text: `读取聊天记录失败：${String(error)}`,
               error: true,
             },
           ]);
@@ -455,7 +663,7 @@ export function DeskPanel({
     return () => {
       alive = false;
     };
-  }, [open, isDesktop, voice.stop, settings.chat.memes, config.pack]);
+  }, [open, isDesktop, voice.stop, settings.chat.memes, config.pack, historyRevision]);
 
   const copyText = useCallback(
     async (text: string) => {
@@ -479,6 +687,7 @@ export function DeskPanel({
   return (
     <div
       id="chat"
+      style={expanded ? { height: 'calc(100vh - 24px)' } : undefined}
       className="cute-card cute pointer-events-auto absolute inset-x-3 top-3 z-[8] flex h-[320px] flex-col overflow-hidden text-[14px]"
       hidden={!open}
     >
@@ -497,13 +706,39 @@ export function DeskPanel({
           </span>
         )}
         <button
+          type="button"
+          className={HEAD_BTN}
+          title={expanded ? '收起对话' : '展开对话'}
+          hidden={standalone}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? '↙' : '↗'}
+        </button>
+        {!standalone && isDesktop && owner && typeof BroadcastChannel !== 'undefined' && (
+          <button
+            type="button"
+            title="独立窗口继续聊天"
+            disabled={busy}
+            className={HEAD_BTN}
+            onClick={() =>
+              void invoke('open_chat_window', { pack: config.pack })
+                .then(onClose)
+                .catch((e) => addError(String(e)))
+            }
+          >
+            ⧉
+          </button>
+        )}
+        <button
           id="chat-voice"
           type="button"
           className={HEAD_BTN}
-          title={settings.voice.enabled ? '朗读回复：开' : '朗读回复：关'}
+          title={
+            settings.voice.enabled && settings.voice.speakChat ? '朗读回复：开' : '朗读回复：关'
+          }
           onClick={onVoiceToggle}
         >
-          {settings.voice.enabled ? '🔊' : '🔇'}
+          {settings.voice.enabled && settings.voice.speakChat ? '🔊' : '🔇'}
         </button>
         <button
           id="chat-history"
@@ -527,6 +762,11 @@ export function DeskPanel({
       >
         <div
           id="chat-log"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 55;
+            if (follow.current) setUnread(false);
+          }}
           ref={logEl}
           className="cute-scroll flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 py-2"
         >
@@ -543,15 +783,159 @@ export function DeskPanel({
             />
           )}
           {messages.map((message) => (
-            <ChatMessageView
-              key={message.id}
-              message={message}
-              onCopy={copyText}
-              onSpeak={(text) => void voice.speak(text, { force: true })}
-              showUsage={settings.chat.showUsage}
-            />
+            <div key={message.id} className="flex flex-col">
+              <ChatMessageView
+                message={message}
+                onCopy={copyText}
+                onSpeak={(text) => void voice.speak(text, { force: true })}
+                showUsage={settings.chat.showUsage}
+              />
+              {plan.memories && message.role === 'user' && (
+                <button
+                  type="button"
+                  className="self-end text-[11px] text-[#526887]"
+                  onClick={() => setCandidate(message.text.slice(0, 200))}
+                >
+                  保存为记忆
+                </button>
+              )}
+            </div>
           ))}
         </div>
+        <div className="flex flex-wrap items-center gap-2 px-3 text-xs">
+          <label>
+            <input
+              type="checkbox"
+              checked={only}
+              onChange={(e) => {
+                setOnly(e.target.checked);
+                setPreview('');
+              }}
+            />{' '}
+            仅发本条（仍存本地）
+          </label>
+          <button
+            type="button"
+            disabled={busy || preparing}
+            onClick={async () => {
+              if (preview) {
+                setPreview('');
+                return;
+              }
+              const n = ++sequence.current;
+              prepare(true);
+              try {
+                const text = input.trim() || '看看这个';
+                const next = await previewRequest(
+                  config.pack,
+                  text,
+                  pendingImages,
+                  await context(text),
+                  settings.updatedAt,
+                );
+                if (n === sequence.current) bind(next);
+              } catch (e) {
+                addError(String(e));
+              } finally {
+                if (n === sequence.current) prepare(false);
+              }
+            }}
+          >
+            {preparing ? '正在核对…' : preview ? '取消预览' : '查看发送内容'}
+          </button>
+          {unread && (
+            <button
+              type="button"
+              onClick={() => {
+                follow.current = true;
+                setUnread(false);
+                scroll();
+              }}
+            >
+              有新回复 ↓
+            </button>
+          )}
+          {operation && (
+            <div className="flex items-center gap-1">
+              <span className="max-w-48 truncate" title={operation.text}>
+                {operation.text}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  void invoke('todos_undo', { id: operation.id, stamp: operation.stamp })
+                    .then(() => {
+                      setOperation(null);
+                      setSummary('');
+                      return todos.refresh();
+                    })
+                    .catch((e) => addError(String(e)))
+                }
+              >
+                撤销此操作
+              </button>
+            </div>
+          )}
+          {summary && (
+            <button
+              type="button"
+              disabled={busy || !!input}
+              onClick={() => {
+                setOnly(true);
+                setInput(`仅总结以下已完成的操作，无需重复执行。\n${summary}`);
+                setSummary('');
+              }}
+            >
+              继续总结（工具关闭）
+            </button>
+          )}
+          {retry && (
+            <button
+              type="button"
+              disabled={busy || !!input || !!pendingImages.length}
+              onClick={() => {
+                setInput(retry.text);
+                syncPending(retry.images);
+                setOnly(retry.only);
+                setRetry(null);
+              }}
+            >
+              恢复草稿与附件
+            </button>
+          )}
+          {undo && (
+            <button
+              type="button"
+              onClick={() =>
+                void invoke('memory_delete', { id: undo })
+                  .then(() => setUndo(''))
+                  .catch((e) => addError(String(e)))
+              }
+            >
+              已保存 · 撤销
+            </button>
+          )}
+          {candidate && plan.memories && (
+            <>
+              <input
+                className="cute-input min-w-0 flex-1"
+                aria-label="记忆候选"
+                value={candidate}
+                maxLength={200}
+                onChange={(e) => setCandidate(e.target.value)}
+              />
+              <button type="button" onClick={() => void saveMemory()}>
+                确认保存
+              </button>
+              <button type="button" onClick={() => setCandidate('')}>
+                跳过
+              </button>
+            </>
+          )}
+        </div>
+        {preview && (
+          <pre className="max-h-52 overflow-auto whitespace-pre-wrap px-3 text-xs">{preview}</pre>
+        )}
 
         <div
           id="chat-attach-preview"
@@ -627,8 +1011,12 @@ export function DeskPanel({
             value={input}
             placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"
             className="cute-input max-h-[70px] min-w-0 flex-1 resize-none"
-            onChange={(event) => setInput(event.target.value)}
+            onChange={(event) => {
+              setPreview('');
+              setInput(event.target.value);
+            }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
                 if (!busyRef.current) void send();

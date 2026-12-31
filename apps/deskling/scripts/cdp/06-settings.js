@@ -8,7 +8,7 @@
   if (!tab)
     return JSON.stringify({
       error: 'no 模型服务 tab',
-      body: document.body.innerText.slice(0, 200),
+      body: document.body.textContent.slice(0, 200),
     });
   tab.click();
   await new Promise((resolve) => setTimeout(resolve, 400));
@@ -17,7 +17,7 @@
       .find((l) => l.textContent.includes(label))
       ?.querySelector('input');
   const statusLine =
-    document.body.innerText
+    document.body.textContent
       .split('\n')
       .map((line) => line.trim())
       .find((line) => /^已保存 Key|^未保存|连接(成功|失败)|^已保存模型/.test(line)) ?? '';

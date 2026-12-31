@@ -36,20 +36,21 @@ pub struct MemoryEntry {
     pub created_at: i64,
 }
 
-fn load(app: &AppHandle) -> Vec<MemoryEntry> {
-    let Ok(path) = memory_path(app) else {
-        return Vec::new();
-    };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    serde_json::from_str(&text).unwrap_or_default()
+pub(crate) static MEMORY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn load(app: &AppHandle) -> Result<Vec<MemoryEntry>, String> {
+    let path = memory_path(app)?;
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(vec![]);
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| format!("记忆文件不可读 {e}"))
 }
 
 fn save(app: &AppHandle, entries: &[MemoryEntry]) -> Result<(), String> {
     let path = memory_path(app)?;
     let text = serde_json::to_string_pretty(entries).map_err(|error| error.to_string())?;
-    std::fs::write(path, text).map_err(|error| format!("写入长期记忆失败：{error}"))
+    crate::ai::atomic_write(&path, text.as_bytes())
+        .map_err(|error| format!("写入长期记忆失败：{error}"))
 }
 
 /// 关键词分词：英文/数字按词，中文按相邻两字。
@@ -130,15 +131,20 @@ fn search(entries: &[MemoryEntry], query: &str, limit: usize) -> Vec<MemoryEntry
 }
 
 #[tauri::command]
-pub fn memory_list(app: AppHandle) -> Vec<MemoryEntry> {
-    let mut entries = load(&app);
+pub fn memory_list(app: AppHandle) -> Result<Vec<MemoryEntry>, String> {
+    let _lock = MEMORY_LOCK.lock().map_err(|e| e.to_string())?;
+    let mut entries = load(&app)?;
     entries.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    entries
+    Ok(entries)
 }
 
 #[tauri::command]
-pub fn memory_search(app: AppHandle, query: String, limit: Option<usize>) -> Vec<MemoryEntry> {
-    search(&load(&app), &query, limit.unwrap_or(6))
+pub fn memory_search(
+    app: AppHandle,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<MemoryEntry>, String> {
+    Ok(search(&load(&app)?, &query, limit.unwrap_or(6)))
 }
 
 #[tauri::command]
@@ -147,6 +153,13 @@ pub fn memory_add(
     text: String,
     source: Option<String>,
 ) -> Result<MemoryEntry, String> {
+    if !crate::settings::load(&app)
+        .settings
+        .behavior
+        .long_term_memory
+    {
+        return Err("长期记忆已关闭".into());
+    }
     let text = text.trim().chars().take(MAX_TEXT_CHARS).collect::<String>();
     if text.is_empty() {
         return Err("记忆内容不能为空".to_string());
@@ -157,17 +170,14 @@ pub fn memory_add(
         .chars()
         .take(32)
         .collect::<String>();
-    let mut entries = load(&app);
+    let _lock = MEMORY_LOCK.lock().map_err(|e| e.to_string())?;
+    let mut entries = load(&app)?;
     let lower = text.to_lowercase();
-    if let Some(existing) = entries
+    if let Some(_existing) = entries
         .iter_mut()
         .find(|entry| entry.text.to_lowercase() == lower)
     {
-        existing.created_at = now_ms();
-        existing.source = source;
-        let entry = existing.clone();
-        save(&app, &entries)?;
-        return Ok(entry);
+        return Err("相同记忆已存在，原记录未改变".into());
     }
     let entry = MemoryEntry {
         id: format!("{}-{}", now_ms(), rand::random::<u32>()),
@@ -177,8 +187,7 @@ pub fn memory_add(
     };
     entries.push(entry.clone());
     if entries.len() > MAX_ENTRIES {
-        let drop = entries.len() - MAX_ENTRIES;
-        entries.drain(..drop);
+        return Err("记忆已满，请在设置中清理".into());
     }
     save(&app, &entries)?;
     Ok(entry)
@@ -186,13 +195,15 @@ pub fn memory_add(
 
 #[tauri::command]
 pub fn memory_delete(app: AppHandle, id: String) -> Result<(), String> {
-    let mut entries = load(&app);
+    let _lock = MEMORY_LOCK.lock().map_err(|e| e.to_string())?;
+    let mut entries = load(&app)?;
     entries.retain(|entry| entry.id != id);
     save(&app, &entries)
 }
 
 #[tauri::command]
 pub fn memory_clear(app: AppHandle) -> Result<(), String> {
+    let _lock = MEMORY_LOCK.lock().map_err(|e| e.to_string())?;
     save(&app, &[])
 }
 

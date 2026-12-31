@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { failureResult, Previews, redact, successResult } from "mcp-toys-operations";
 import {
   clamp,
   ENDPOINT_BY_ID,
@@ -11,6 +12,8 @@ import {
 } from "zentao-client";
 import { z } from "zod";
 import type { ZentaoDomain } from "./client/domain.ts";
+import { verify } from "./verify";
+import { registerWork, validateWrite } from "./work.ts";
 
 export interface ServerOptions {
   enableWrite: boolean;
@@ -20,6 +23,7 @@ export function createServer(domain: ZentaoDomain, options: ServerOptions): McpS
   const server = new McpServer({ name: "zentao", version: "0.1.0" });
   registerCuratedTools(server, domain);
   registerGenericTools(server, domain, options);
+  registerWork(server, domain, options, runTool);
   return server;
 }
 
@@ -89,6 +93,9 @@ function registerCuratedTools(server: McpServer, domain: ZentaoDomain): void {
       description:
         "列出指派给当前账号的任务。默认扫描未完成执行，只返回未关闭/未取消任务；可按 executionId 缩小范围。",
       inputSchema: {
+        ...scanSchema,
+        view: z.enum(["actionable", "all", "completed"]).optional(),
+        finishedOn: z.string().date().optional(),
         executionId: z
           .number()
           .int()
@@ -127,6 +134,9 @@ function registerCuratedTools(server: McpServer, domain: ZentaoDomain): void {
       description:
         "列出与当前账号相关的 Bug。默认 scope=assigned（指派给我）。禅道 API 的 browseType=assignedtome 不可靠，本工具会在本地过滤。",
       inputSchema: {
+        ...scanSchema,
+        module: z.number().int().optional(),
+        severity: z.number().int().optional(),
         productId: z
           .number()
           .int()
@@ -168,6 +178,7 @@ function registerGenericTools(
   domain: ZentaoDomain,
   options: ServerOptions,
 ): void {
+  const previews = new Previews();
   server.registerTool(
     "zentao_list_endpoints",
     {
@@ -304,6 +315,7 @@ function registerGenericTools(
         pathParams: pathParamsSchema,
         query: querySchema,
         body: bodySchema,
+        previewId: z.string().optional(),
         confirm: z
           .boolean()
           .optional()
@@ -326,15 +338,35 @@ function registerGenericTools(
         }
 
         const path = resolvePath(endpoint, args.pathParams);
-        if (args.confirm !== true) {
+        validateWrite(endpoint, args.body);
+        const business = /^(bugs|tasks)\.(create|update|activate|resolve|start|finish|close)$/.test(
+          endpoint.id,
+        );
+        const bug = endpoint.id.startsWith("bugs.");
+        const read = (id: number) => (bug ? domain.getBug(id) : domain.getTask(id));
+        const id = Number(args.pathParams?.[bug ? "bugID" : "taskID"]);
+        const before = business && id ? await read(id) : undefined;
+        const checked = previews.check(
+          args,
+          endpoint.id,
+          domain.account ?? "token",
+          {
+            path,
+            query: args.query,
+            body: args.body,
+          },
+          before,
+        );
+        if (checked) {
           return {
-            dryRun: true,
+            ...checked,
+            before,
             endpoint: endpoint.id,
             method: endpoint.method,
             path,
             query: args.query ?? null,
             body: args.body ?? null,
-            hint: "确认无误后传 confirm=true 执行",
+            unchecked: ["账户来自配置，未校验实际身份、远端枚举和写入权限"],
           };
         }
 
@@ -343,7 +375,37 @@ function registerGenericTools(
           query: args.query,
           body: args.body,
         });
-        return { endpoint: endpoint.id, method: endpoint.method, path, data };
+        const reply = {
+          endpoint: endpoint.id,
+          method: endpoint.method,
+          path,
+          data,
+          operationId: args.previewId,
+        };
+        if (!business) return reply;
+        const target = id || Number((data as { id?: unknown } | undefined)?.id);
+        const status = (
+          {
+            activate: bug ? "active" : "doing",
+            resolve: "resolved",
+            close: "closed",
+            start: "doing",
+            finish: "done",
+          } as Record<string, string>
+        )[endpoint.id.split(".")[1] ?? ""];
+        try {
+          if (!target) throw new Error("未返回 ID");
+          const after = await read(target);
+          return { ...reply, after, ...verify(args.body ?? {}, after, status) };
+        } catch {
+          return {
+            ...reply,
+            ...verify(args.body ?? {}, {}, status),
+            partial: true,
+            needsReview: true,
+            warning: "请求已返回，但无法核对结果，请检查详情。",
+          };
+        }
       }),
   );
 }
@@ -356,6 +418,14 @@ const browseTypeSchema = z
 const limitSchema = z.number().int().min(1).max(200).optional().describe("返回条数，默认 20");
 const pageSchema = z.number().int().min(1).optional().describe("页码，从 1 开始，默认 1");
 
+const scanSchema = {
+  keyword: z.string().trim().optional(),
+  page: pageSchema,
+  refresh: z.boolean().optional(),
+  priority: z.number().int().optional(),
+  status: z.string().optional(),
+  maxSources: z.number().int().min(1).max(500).optional(),
+};
 const endpointSchema = z
   .string()
   .describe("端点 ID，例如 products.list、bugs.resolve；先用 zentao_list_endpoints 查询");
@@ -387,20 +457,17 @@ function endpointOf(id: string): EndpointSpec {
 
 async function runTool(action: () => Promise<unknown>): Promise<CallToolResult> {
   try {
-    const result = await action();
-    return {
-      content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
-    };
+    return successResult(redact(await action()));
   } catch (error) {
-    return {
-      isError: true,
-      content: [{ type: "text", text: formatError(error) }],
-    };
+    return failureResult(
+      formatError(error).replace(/(password|secret|token)([=:\\s]+)[^ ,]+/gi, "$1$2***"),
+      error,
+    );
   }
 }
 
 function formatError(error: unknown): string {
   if (error instanceof ZentaoError) return `禅道请求失败：${error.message}`;
-  if (error instanceof Error) return `内部错误：${error.message}`;
+  if (error instanceof Error) return error.message;
   return `内部错误：${String(error)}`;
 }

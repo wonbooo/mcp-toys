@@ -1,0 +1,19 @@
+{
+  "name": "sheet-reconcile-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "dev": "bun run src/index.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "mcp-toys-operations": "workspace:*",
+    "zod": "^4.6.7",
+    "mcp-toys-local": "workspace:*",
+    "csv-parse": "^7.0.3",
+    "fflate": "^0.8.4",
+    "saxes": "^6.0.0"
+  }
+}

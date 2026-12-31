@@ -22,7 +22,7 @@ export function pickMutterLine({
   const pending = todos.filter((todo) => !todo.done);
   const contextual: string[] = [];
   if (pending.length > 0) {
-    const sample = pending[Math.floor(Math.random() * pending.length)]!;
+    const sample = pending[Math.floor(Math.random() * pending.length)];
     contextual.push(
       `还有 ${pending.length} 件待办没做完哦。`,
       `别忘了「${sample.text}」。`,
@@ -33,7 +33,7 @@ export function pickMutterLine({
   if (weather) {
     const city = weather.city || environment?.city;
     contextual.push(
-      `${city ? city + '现在' : '外面'}${Math.round(weather.temperatureC)}°C，${weather.summary}。`,
+      `${city ? `${city}现在` : '外面'}${Math.round(weather.temperatureC)}°C，${weather.summary}。`,
     );
   }
   if (marketLine) {

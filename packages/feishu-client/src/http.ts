@@ -1,5 +1,6 @@
 import type { FeishuClientConfig } from "./config.ts";
 import { FeishuError } from "./errors.ts";
+import { collectPages } from "./pager.ts";
 import { type TokenKind, TokenStore } from "./token.ts";
 import { asNumber, asString, isRecord, type Raw } from "./util.ts";
 
@@ -88,17 +89,25 @@ export class FeishuHttpClient {
     options: RequestOptions = {},
   ): Promise<T> {
     let retried = false;
+    let requested = options.tokenType ?? "auto";
+    if (requested === "auto" && method !== "GET" && options.auth !== false)
+      requested = await this.tokens.principal();
 
     while (true) {
       const auth = options.auth !== false;
-      const tokenInfo = auth ? await this.tokens.getToken(options.tokenType ?? "auto") : undefined;
+      const tokenInfo = auth ? await this.tokens.getToken(requested) : undefined;
       const response = await this.send(method, path, options, tokenInfo?.token);
       const body = await this.parse(response);
 
       if (isRecord(body) && typeof body.code === "number" && body.code !== 0) {
-        if (auth && !retried && tokenInfo && isTokenErrorCode(body.code)) {
+        if (
+          auth &&
+          !retried &&
+          tokenInfo &&
+          isTokenErrorCode(body.code) &&
+          (await this.tokens.renew(tokenInfo))
+        ) {
           retried = true;
-          this.tokens.invalidate(tokenInfo.kind);
           continue;
         }
         throw apiError(body);
@@ -106,66 +115,37 @@ export class FeishuHttpClient {
       if (isRecord(body) && typeof body.error === "string" && body.code === undefined) {
         throw apiError(body);
       }
+      if (
+        !isRecord(body) ||
+        typeof body.code !== "number" ||
+        (body.data !== undefined && !isRecord(body.data) && !Array.isArray(body.data))
+      )
+        throw new FeishuError(
+          method === "GET"
+            ? "飞书未返回合法的 JSON 业务响应。"
+            : "飞书未返回合法响应，写入结果未知，请先核对。",
+          { kind: "api", status: response.status },
+        );
       return body as T;
     }
   }
 
   async getAll<T>(path: string, options: GetAllOptions = {}): Promise<PagedResult<T>> {
-    const pageSize = clamp(options.pageSize ?? 50, 1, 500);
-    const maxItems = clamp(options.maxItems ?? 1000, 1, 10_000);
-    const key = options.key ?? "items";
-    const maxPages = Math.min(Math.ceil(maxItems / pageSize) + 1, 100);
-    const items: T[] = [];
-
-    let pageToken: string | undefined = options.pageToken;
-    let nextPageToken: string | undefined;
-    let pages = 0;
-    let truncated = false;
-    let hasMore = false;
-
-    for (let page = 1; page <= maxPages; page += 1) {
-      const body = await this.requestRaw<FeishuEnvelope<Raw>>("GET", path, {
-        query: { ...options.query, page_size: pageSize, page_token: pageToken },
-        tokenType: options.tokenType,
-      });
-      const data = isRecord(body.data) ? body.data : {};
-      const batch = data[key];
-      if (!Array.isArray(batch)) {
-        throw new FeishuError(`接口响应缺少数组字段 "${key}"。`, {
-          kind: "api",
-          detail: body,
+    return collectPages<T>({
+      limit: clamp(options.maxItems ?? 1000, 1, 10000),
+      pageSize: clamp(options.pageSize ?? 50, 1, 500),
+      pageToken: options.pageToken,
+      key: options.key,
+      maxPages: 100,
+      map: (item) => item as T,
+      load: async (size, token) => {
+        const data = await this.get<Raw>(path, {
+          query: { ...options.query, page_size: size, page_token: token },
+          tokenType: options.tokenType,
         });
-      }
-
-      pages = page;
-      let consumedAll = true;
-      for (let index = 0; index < batch.length; index += 1) {
-        items.push(batch[index] as T);
-        if (items.length >= maxItems) {
-          truncated = true;
-          consumedAll = index === batch.length - 1;
-          break;
-        }
-      }
-      if (truncated) {
-        hasMore = data.has_more === true;
-        nextPageToken = consumedAll && hasMore ? asString(data.page_token) : undefined;
-        if (!hasMore) truncated = false;
-        break;
-      }
-
-      hasMore = data.has_more === true;
-      const token = asString(data.page_token);
-      if (!hasMore || !token) {
-        nextPageToken = undefined;
-        break;
-      }
-      nextPageToken = token;
-      pageToken = token;
-    }
-
-    if (hasMore) truncated = true;
-    return { items, truncated, pages, nextPageToken };
+        return data;
+      },
+    });
   }
 
   /**
@@ -186,9 +166,14 @@ export class FeishuHttpClient {
       if (!response.ok) {
         const body = await this.parse(response);
         if (isRecord(body) && typeof body.code === "number" && body.code !== 0) {
-          if (auth && !retried && tokenInfo && isTokenErrorCode(body.code)) {
+          if (
+            auth &&
+            !retried &&
+            tokenInfo &&
+            isTokenErrorCode(body.code) &&
+            (await this.tokens.renew(tokenInfo))
+          ) {
             retried = true;
-            this.tokens.invalidate(tokenInfo.kind);
             continue;
           }
           throw apiError(body);
@@ -200,26 +185,43 @@ export class FeishuHttpClient {
         return response;
       }
 
-      // 有些文件本身就是 JSON。只有长得像飞书错误信封时才按错误处理，
-      // 否则把原始文本重新包成 Response 返回给调用方。
-      const text = await response.text();
+      // 下载 JSON 文件时只探测小型错误信封，保留原始字节交给限流写入。
+      if (response.headers.get("content-disposition")?.toLowerCase().includes("attachment"))
+        return response;
+      const reader = response.clone().body?.getReader();
+      if (!reader) return response;
+      const decoder = new TextDecoder();
+      let text = "",
+        bytes = 0;
+      try {
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          bytes += chunk.value.length;
+          if (bytes > 65536) return response;
+          text += decoder.decode(chunk.value, { stream: true });
+        }
+        text += decoder.decode();
+      } finally {
+        void reader.cancel().catch(() => {});
+      }
       let body: unknown;
       try {
         body = JSON.parse(text);
       } catch {
-        body = undefined;
+        return response;
       }
-
-      if (!looksLikeFeishuEnvelope(body)) {
-        return new Response(text, {
-          status: response.status,
-          headers: response.headers,
-        });
-      }
+      if (!looksLikeFeishuEnvelope(body)) return response;
+      await response.body?.cancel();
       if (body.code !== 0) {
-        if (auth && !retried && tokenInfo && isTokenErrorCode(body.code)) {
+        if (
+          auth &&
+          !retried &&
+          tokenInfo &&
+          isTokenErrorCode(body.code) &&
+          (await this.tokens.renew(tokenInfo))
+        ) {
           retried = true;
-          this.tokens.invalidate(tokenInfo.kind);
           continue;
         }
         throw apiError(body);
@@ -279,6 +281,15 @@ export class FeishuHttpClient {
       }
     }
 
+    if (
+      !response.ok &&
+      isRecord(body) &&
+      typeof body.code === "number" &&
+      isTokenErrorCode(body.code)
+    )
+      return body;
+    if (response.status === 401 && (!isRecord(body) || body.code === undefined))
+      return { code: 99991677, msg: "认证失败（401），请刷新登录。" };
     if (response.status === 401) {
       throw new FeishuError(
         `认证失败（401）：${messageOf(body) ?? "user_access_token 或 tenant_access_token 无效/过期。"}`,
@@ -339,7 +350,7 @@ function messageOf(body: unknown): string | undefined {
 }
 
 function isTokenErrorCode(code: number): boolean {
-  return [99991661, 99991663, 99991668, 99991672, 99991677].includes(code);
+  return [99991661, 99991663, 99991668, 99991677].includes(code);
 }
 
 function looksLikeFeishuEnvelope(value: unknown): value is Raw & { code: number } {

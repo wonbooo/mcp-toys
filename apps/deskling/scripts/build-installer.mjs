@@ -73,8 +73,7 @@ async function ensureWebView2() {
 
 // 语音 sidecar 是独立的小包，不在根 workspace 里；干净 checkout（CI / 新机器）
 // 没有 voice/node_modules，Tauri 打包资源时会直接报 GlobPathNotFound。
-run(process.execPath, ['install', '--frozen-lockfile'], '安装语音依赖', join(APP_ROOT, 'voice'));
-run(process.execPath, ['run', 'prepare:runtime'], '准备素材管线');
+run(process.execPath, ['run', 'prepare:desktop'], '准备语音与素材管线');
 if (process.platform === 'win32') {
   await ensureWebView2();
   run(process.execPath, ['x', 'tauri', 'build', '--no-bundle'], '编译 release 版本');

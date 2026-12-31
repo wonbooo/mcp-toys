@@ -1,6 +1,6 @@
 (async () => {
   const invoke = window.__TAURI_INTERNALS__.invoke;
-  const log = document.getElementById('chat-log').innerText;
+  const log = document.getElementById('chat-log').textContent;
   const status = await invoke('freellmapi_status');
   const hasKey = await invoke('ai_has_key');
   return JSON.stringify({

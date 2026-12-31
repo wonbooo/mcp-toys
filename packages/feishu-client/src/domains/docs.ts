@@ -1,6 +1,6 @@
 import { FeishuError } from "../errors.ts";
-import type { FeishuHttpClient } from "../http.ts";
 import { extractToken } from "../ids.ts";
+import { collectPages, recordItem } from "../pager.ts";
 import { asArray, asNumber, asString, isRecord, type Raw } from "../util.ts";
 
 export interface DocumentContent {
@@ -30,6 +30,7 @@ export interface WikiSearchItem {
 export interface AppendMarkdownResult {
   documentId: string;
   insertedBlockIds: string[];
+  mappingIncomplete?: boolean;
   revisionId?: number;
   resolvedFrom?: string;
 }
@@ -48,41 +49,12 @@ export interface DocumentSearchItem {
   ownerId?: string;
 }
 
-export interface DocBlockPage {
-  documentId: string;
-  items: Raw[];
-  truncated: boolean;
-  pages: number;
-  nextPageToken?: string;
-  resolvedFrom?: string;
-}
+import { clamp, DocumentBlocks } from "./document-blocks.ts";
 
-export interface UpdateBlockResult {
-  documentId: string;
-  blockId: string;
-  revisionId?: number;
-  resolvedFrom?: string;
-}
-
-export interface DeleteBlockResult {
-  documentId: string;
-  blockId: string;
-  parentBlockId: string;
-  index: number;
-  revisionId?: number;
-  resolvedFrom?: string;
-}
-
-export class DocsApi {
-  private readonly api: FeishuHttpClient;
-
-  constructor(api: FeishuHttpClient) {
-    this.api = api;
-  }
-
+export type { DeleteBlockResult, DocBlockPage, UpdateBlockResult } from "./document-blocks.ts";
+export class DocsApi extends DocumentBlocks {
   async readDocument(input: string): Promise<DocumentContent> {
-    const token = extractToken(input);
-    const resolved = await this.resolveDocxToken(token);
+    const resolved = await this.resolveDocxToken(input);
 
     const raw = await this.api.get<Raw>(
       `/open-apis/docx/v1/documents/${encodeURIComponent(resolved.documentId)}/raw_content`,
@@ -168,178 +140,6 @@ export class DocsApi {
     };
   }
 
-  async listBlocks(input: {
-    document: string;
-    limit?: number;
-    pageToken?: string;
-    revisionId?: number;
-  }): Promise<DocBlockPage> {
-    const token = extractToken(input.document);
-    const resolved = await this.resolveDocxToken(token);
-    const limit = clamp(input.limit ?? 100, 1, 500);
-    const items: Raw[] = [];
-    let pageToken: string | undefined = input.pageToken;
-    let nextPageToken: string | undefined;
-    let pages = 0;
-    let truncated = false;
-    let hasMore = false;
-
-    for (let page = 1; page <= 20; page += 1) {
-      const data = await this.api.get<Raw>(
-        `/open-apis/docx/v1/documents/${encodeURIComponent(resolved.documentId)}/blocks`,
-        {
-          query: {
-            page_size: Math.min(limit, 500),
-            page_token: pageToken,
-            document_revision_id: input.revisionId,
-            user_id_type: "open_id",
-          },
-          tokenType: "auto",
-        },
-      );
-      pages = page;
-      const blocks = asArray(data.items);
-      let consumedAll = true;
-      for (let index = 0; index < blocks.length; index += 1) {
-        const raw = blocks[index];
-        if (isRecord(raw)) items.push(raw);
-        if (items.length >= limit) {
-          truncated = true;
-          consumedAll = index === blocks.length - 1;
-          break;
-        }
-      }
-      if (truncated) {
-        hasMore = data.has_more === true;
-        nextPageToken = consumedAll && hasMore ? asString(data.page_token) : undefined;
-        if (!hasMore) truncated = false;
-        break;
-      }
-
-      hasMore = data.has_more === true;
-      const next = asString(data.page_token);
-      if (!hasMore || !next) {
-        nextPageToken = undefined;
-        break;
-      }
-      nextPageToken = next;
-      pageToken = next;
-    }
-
-    if (hasMore) truncated = true;
-    return {
-      documentId: resolved.documentId,
-      items,
-      truncated,
-      pages,
-      nextPageToken,
-      resolvedFrom: resolved.resolvedFrom,
-    };
-  }
-
-  async updateBlockText(input: {
-    document: string;
-    blockId: string;
-    text: string;
-  }): Promise<UpdateBlockResult> {
-    if (!input.text.trim()) {
-      throw new FeishuError("text 不能为空。", { kind: "config" });
-    }
-    const blockId = input.blockId.trim();
-    if (!blockId) {
-      throw new FeishuError("blockId 不能为空。", { kind: "config" });
-    }
-
-    const token = extractToken(input.document);
-    const resolved = await this.resolveDocxToken(token);
-    const data = await this.api.patch<Raw>(
-      `/open-apis/docx/v1/documents/${encodeURIComponent(
-        resolved.documentId,
-      )}/blocks/${encodeURIComponent(blockId)}`,
-      {
-        update_text_elements: {
-          elements: [{ text_run: { content: input.text } }],
-        },
-      },
-      { tokenType: "auto" },
-    );
-
-    return {
-      documentId: resolved.documentId,
-      blockId,
-      revisionId: asNumber(data.document_revision_id),
-      resolvedFrom: resolved.resolvedFrom,
-    };
-  }
-
-  async deleteBlock(input: { document: string; blockId: string }): Promise<DeleteBlockResult> {
-    const blockId = input.blockId.trim();
-    if (!blockId) {
-      throw new FeishuError("blockId 不能为空。", { kind: "config" });
-    }
-
-    const token = extractToken(input.document);
-    const resolved = await this.resolveDocxToken(token);
-    if (blockId === resolved.documentId) {
-      throw new FeishuError("不能删除文档根块。", { kind: "config" });
-    }
-
-    const parent = await this.findParentBlock(resolved.documentId, blockId);
-    const data = await this.api.request<Raw>(
-      "DELETE",
-      `/open-apis/docx/v1/documents/${encodeURIComponent(
-        resolved.documentId,
-      )}/blocks/${encodeURIComponent(parent.parentBlockId)}/children/batch_delete`,
-      {
-        body: { start_index: parent.index, end_index: parent.index + 1 },
-        tokenType: "auto",
-      },
-    );
-
-    return {
-      documentId: resolved.documentId,
-      blockId,
-      parentBlockId: parent.parentBlockId,
-      index: parent.index,
-      revisionId: asNumber(data.document_revision_id),
-      resolvedFrom: resolved.resolvedFrom,
-    };
-  }
-
-  private async findParentBlock(
-    documentId: string,
-    blockId: string,
-  ): Promise<{ parentBlockId: string; index: number }> {
-    let pageToken: string | undefined;
-
-    for (let page = 1; page <= 20; page += 1) {
-      const data = await this.api.get<Raw>(
-        `/open-apis/docx/v1/documents/${encodeURIComponent(documentId)}/blocks`,
-        {
-          query: { page_size: 500, page_token: pageToken, user_id_type: "open_id" },
-          tokenType: "auto",
-        },
-      );
-
-      for (const raw of asArray(data.items)) {
-        if (!isRecord(raw)) continue;
-        const parentBlockId = asString(raw.block_id);
-        if (!parentBlockId) continue;
-        const index = asArray(raw.children).indexOf(blockId);
-        if (index >= 0) return { parentBlockId, index };
-      }
-
-      const next = asString(data.page_token);
-      if (data.has_more !== true || !next) break;
-      pageToken = next;
-    }
-
-    throw new FeishuError(
-      `在文档 ${documentId} 里找不到块 ${blockId} 的父块，可能 blockId 不存在或文档块过多。`,
-      { kind: "config" },
-    );
-  }
-
   async searchWiki(input: {
     query: string;
     spaceId?: string;
@@ -358,66 +158,39 @@ export class DocsApi {
     }
 
     const limit = clamp(input.limit ?? 20, 1, 100);
-    const items: WikiSearchItem[] = [];
-    let pageToken: string | undefined = input.pageToken;
-    let nextPageToken: string | undefined;
-    let pages = 0;
-    let truncated = false;
-    let hasMore = false;
 
-    for (let page = 1; page <= 20; page += 1) {
-      // Wiki 搜索只支持 user_access_token。
-      const data = await this.api.request<Raw>("POST", "/open-apis/wiki/v1/nodes/search", {
-        query: { page_size: Math.min(limit, 50), page_token: pageToken },
-        body: {
-          query,
-          space_id: input.spaceId,
-          node_id: input.nodeId,
-        },
-        tokenType: "user",
-      });
-      pages = page;
+    const result = await collectPages<WikiSearchItem>({
+      limit,
+      pageSize: 50,
+      pageToken: input.pageToken,
+      key: "items",
+      load: async (size, pageToken) => {
+        const data = await this.api.request<Raw>("POST", "/open-apis/wiki/v1/nodes/search", {
+          query: { page_size: size, page_token: pageToken },
+          body: {
+            query,
+            space_id: input.spaceId,
+            node_id: input.nodeId,
+          },
+          tokenType: "user",
+        });
 
-      const nodes = asArray(data.items);
-      let consumedAll = true;
-      for (let index = 0; index < nodes.length; index += 1) {
-        const raw = nodes[index];
-        if (isRecord(raw)) {
-          const node = isRecord(raw.node) ? raw.node : raw;
-          items.push({
-            nodeToken: asString(node.node_token) ?? "",
-            objToken: asString(node.obj_token),
-            objType: asString(node.obj_type),
-            title: asString(node.title),
-            spaceId: asString(node.space_id),
-            url: asString(node.url),
-          });
-        }
-        if (items.length >= limit) {
-          truncated = true;
-          consumedAll = index === nodes.length - 1;
-          break;
-        }
-      }
-      if (truncated) {
-        hasMore = data.has_more === true;
-        nextPageToken = consumedAll && hasMore ? asString(data.page_token) : undefined;
-        if (!hasMore) truncated = false;
-        break;
-      }
-
-      hasMore = data.has_more === true;
-      const next = asString(data.page_token);
-      if (!hasMore || !next) {
-        nextPageToken = undefined;
-        break;
-      }
-      nextPageToken = next;
-      pageToken = next;
-    }
-
-    if (hasMore) truncated = true;
-    return { items, truncated, pages, nextPageToken };
+        return data;
+      },
+      map: (value) => {
+        const raw = recordItem(value);
+        const node = isRecord(raw.node) ? raw.node : raw;
+        return {
+          nodeToken: asString(node.node_token) ?? "",
+          objToken: asString(node.obj_token),
+          objType: asString(node.obj_type),
+          title: asString(node.title),
+          spaceId: asString(node.space_id),
+          url: asString(node.url),
+        };
+      },
+    });
+    return result;
   }
 
   async appendMarkdown(input: {
@@ -429,8 +202,7 @@ export class DocsApi {
       throw new FeishuError("markdown 不能为空。", { kind: "config" });
     }
 
-    const token = extractToken(input.document);
-    const resolved = await this.resolveDocxToken(token);
+    const resolved = await this.resolveDocxToken(input.document);
     const converted = await this.api.post<Raw>(
       "/open-apis/docx/v1/documents/blocks/convert",
       { content_type: "markdown", content: input.markdown },
@@ -467,9 +239,17 @@ export class DocsApi {
       { tokenType: "auto" },
     );
 
+    const ids = new Map<string, string>();
+    for (const row of asArray(data.block_id_relations).filter(isRecord)) {
+      const temp = asString(row.temporary_block_id),
+        real = asString(row.block_id);
+      if (temp && real) ids.set(temp, real);
+    }
+    const insertedBlockIds = firstLevelIds.flatMap((id) => ids.get(id) ?? []);
     return {
       documentId: resolved.documentId,
-      insertedBlockIds: firstLevelIds,
+      insertedBlockIds,
+      mappingIncomplete: insertedBlockIds.length !== firstLevelIds.length || undefined,
       revisionId: asNumber(data.document_revision_id),
       resolvedFrom: resolved.resolvedFrom,
     };
@@ -551,14 +331,16 @@ export class DocsApi {
     };
   }
 
-  private async resolveDocxToken(input: string): Promise<{
+  protected async resolveDocxToken(input: string): Promise<{
     documentId: string;
     resolvedFrom?: string;
     title?: string;
   }> {
-    if (!input.startsWith("wik")) return { documentId: input };
-
-    const node = await this.resolveWikiNode(input);
+    const token = extractToken(input);
+    const link = /^https?:\/\//i.test(input.trim());
+    if (link ? !/\/wiki\//i.test(new URL(input).pathname) : !token.startsWith("wik"))
+      return { documentId: token };
+    const node = await this.resolveWikiNode(token);
     if (node.objType && node.objType !== "docx") {
       throw new FeishuError(`wiki 节点 ${input} 的对象类型是 ${node.objType}，不是 docx 文档。`, {
         kind: "config",
@@ -566,7 +348,7 @@ export class DocsApi {
     }
     return {
       documentId: node.objToken,
-      resolvedFrom: `wiki:${input}`,
+      resolvedFrom: `wiki:${token}`,
       title: node.title,
     };
   }
@@ -589,8 +371,4 @@ function sanitizeBlock(raw: Raw): Raw {
     block.table = table;
   }
   return block;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
 }
