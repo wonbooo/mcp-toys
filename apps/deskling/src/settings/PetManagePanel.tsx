@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { loadPackBase, type PetConfig, type PetPackInfo } from '../config';
 import { type ActionTarget, addAction, referencedActions, removeAction } from './action-config';
 import { PetImportDialog } from './PetImportDialog';
+import { type ImportMode, VideoImportMode } from './VideoImportMode';
 
 type OverlayInfo = { config?: string; dir: string; assets: string[] };
 type ImportLog = { kind: 'log'; line: string };
@@ -80,6 +81,7 @@ export function PetManagePanel({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [mode, setMode] = useState<ImportMode>('auto');
   const [logs, setLogs] = useState<string[]>([]);
   const [files, setFiles] = useState<string[]>([]);
   const [target, setTarget] = useState<ActionTarget>('idle');
@@ -202,6 +204,7 @@ export function PetManagePanel({
         }
       });
       await invoke('pet_add_actions', {
+        mode,
         pack: selectedPack,
         files,
         config: JSON.stringify(next, null, 2),
@@ -454,6 +457,7 @@ export function PetManagePanel({
               </div>
             </div>
 
+            <VideoImportMode mode={mode} onChange={setMode} disabled={busy} />
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"

@@ -10,6 +10,7 @@ import {
   type ImportClip,
   type ImportRole,
 } from './import-config';
+import { type ImportMode, VideoImportMode } from './VideoImportMode';
 
 type ScanFile = {
   file: string;
@@ -58,6 +59,7 @@ export function PetImportDialog({ onImported }: { onImported: (pack: PetPackInfo
   const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [mode, setMode] = useState<ImportMode>('auto');
   const [logs, setLogs] = useState<string[]>([]);
   const [done, setDone] = useState<ImportedPet | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
@@ -79,6 +81,7 @@ export function PetImportDialog({ onImported }: { onImported: (pack: PetPackInfo
     setName('');
     setId('');
     setDescription('');
+    setMode('auto');
     setError('');
     setLogs([]);
     setDone(null);
@@ -132,6 +135,7 @@ export function PetImportDialog({ onImported }: { onImported: (pack: PetPackInfo
         }
       });
       const pet = await invoke<ImportedPet>('import_pet', {
+        mode,
         folder,
         id,
         name: name.trim(),
@@ -200,6 +204,7 @@ export function PetImportDialog({ onImported }: { onImported: (pack: PetPackInfo
 
             {clips.length > 0 && (
               <>
+                <VideoImportMode mode={mode} onChange={setMode} disabled={busy} />
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block">
                     <span className="cute-label">宠物名字</span>
