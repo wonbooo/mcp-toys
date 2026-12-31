@@ -95,37 +95,37 @@ body {
 }
 
 /* ---------- 界面字号：只放大文字，不缩放窗口/宠物 ---------- */
-.text-\[10px\] {
-  font-size: calc(10px * var(--font-scale)) !important;
+:root .text-\[10px\] {
+  font-size: calc(10px * var(--font-scale));
 }
-.text-\[11px\] {
-  font-size: calc(11px * var(--font-scale)) !important;
+:root .text-\[11px\] {
+  font-size: calc(11px * var(--font-scale));
 }
-.text-\[12px\] {
-  font-size: calc(12px * var(--font-scale)) !important;
+:root .text-\[12px\] {
+  font-size: calc(12px * var(--font-scale));
 }
-.text-\[13px\] {
-  font-size: calc(13px * var(--font-scale)) !important;
+:root .text-\[13px\] {
+  font-size: calc(13px * var(--font-scale));
 }
-.text-\[14px\] {
-  font-size: calc(14px * var(--font-scale)) !important;
+:root .text-\[14px\] {
+  font-size: calc(14px * var(--font-scale));
 }
-.text-\[15px\] {
-  font-size: calc(15px * var(--font-scale)) !important;
+:root .text-\[15px\] {
+  font-size: calc(15px * var(--font-scale));
 }
-.text-\[17px\] {
-  font-size: calc(17px * var(--font-scale)) !important;
+:root .text-\[17px\] {
+  font-size: calc(17px * var(--font-scale));
 }
-.text-\[19px\] {
-  font-size: calc(19px * var(--font-scale)) !important;
+:root .text-\[19px\] {
+  font-size: calc(19px * var(--font-scale));
 }
-.text-\[34px\] {
-  font-size: calc(34px * var(--font-scale)) !important;
+:root .text-\[34px\] {
+  font-size: calc(34px * var(--font-scale));
 }
 
 /* 用 hidden 属性控制显隐，避免 display 工具类把 UA 的 [hidden] 覆盖掉。 */
-[hidden] {
-  display: none !important;
+:root [hidden] {
+  display: none;
 }
 
 /* ---------- dsh-pet 风格的浅色气泡/浮层 ---------- */

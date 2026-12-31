@@ -108,7 +108,10 @@ export class CalendarApi {
       },
     );
 
-    const items = asArray(data.items).filter(isRecord).map(normalizeEvent);
+    if (!Array.isArray(data.items) || !data.items.every(isRecord)) {
+      throw new FeishuError("日程列表响应缺失或无效，无法判断空闲时段。", { kind: "api" });
+    }
+    const items = data.items.map(normalizeEvent);
     return {
       calendarId,
       items: items.slice(0, limit),
@@ -119,8 +122,8 @@ export class CalendarApi {
   async createEvent(input: CreateEventInput): Promise<CalendarEvent> {
     const calendarId = input.calendarId ?? (await this.getPrimaryCalendarId());
     const timezone = input.timezone ?? "Asia/Shanghai";
-    const start = toEpochSeconds(input.startTime);
-    const end = toEpochSeconds(input.endTime);
+    const start = toEpochSeconds(input.startTime, undefined, timezone);
+    const end = toEpochSeconds(input.endTime, undefined, timezone);
     if (end <= start) {
       throw new FeishuError("endTime 必须晚于 startTime。", { kind: "config" });
     }
@@ -140,6 +143,8 @@ export class CalendarApi {
       { query: { user_id_type: "open_id" }, tokenType: "user" },
     );
     const event = normalizeEvent(isRecord(data.event) ? data.event : data);
+    if (!event.eventId)
+      throw new FeishuError("日程编号缺失，创建结果未知，先查询日历确认。", { kind: "api" });
     event.calendarId = calendarId;
 
     if (input.attendees?.length) {
@@ -149,6 +154,7 @@ export class CalendarApi {
             calendarId,
           )}/events/${encodeURIComponent(event.eventId)}/attendees`,
           {
+            need_notification: input.needNotification,
             attendees: input.attendees.map((userId) => ({
               type: "user",
               user_id: userId,
@@ -247,7 +253,7 @@ function normalizeEvent(raw: Raw): CalendarEvent {
 
 function timeInfoValue(info: Raw | undefined): string | undefined {
   if (!info) return undefined;
-  const timestamp = asString(info.timestamp);
+  const timestamp = asString(info.timestamp) ?? asNumber(info.timestamp)?.toString();
   if (timestamp) return formatTimestamp(timestamp);
   return asString(info.date);
 }

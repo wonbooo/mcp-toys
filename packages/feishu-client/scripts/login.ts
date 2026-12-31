@@ -12,7 +12,7 @@ if (!config.appId || !config.appSecret) {
 
 const redirect = new URL(config.oauthRedirectUri);
 if (redirect.protocol !== "http:") {
-  throw new Error("本地 OAuth 回调需要 http:// 地址，例如 http://localhost:3001/callback。");
+  throw new Error("本地 OAuth 回调需要 http:// 地址，例如 http://localhost:17341/callback。");
 }
 const port = redirect.port ? Number(redirect.port) : 80;
 const state = randomBytes(16).toString("hex");
@@ -32,68 +32,79 @@ const timeout = setTimeout(
   5 * 60 * 1000,
 );
 
-const server = Bun.serve({
-  hostname: redirect.hostname,
-  port,
-  async fetch(request) {
-    const url = new URL(request.url);
-    if (url.pathname !== redirect.pathname) {
-      return new Response("Not found", { status: 404 });
-    }
+function listenForCallback() {
+  try {
+    return Bun.serve({
+      hostname: redirect.hostname,
+      port,
+      async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname !== redirect.pathname) {
+          return new Response("Not found", { status: 404 });
+        }
 
-    const returnedState = url.searchParams.get("state");
-    if (returnedState !== state) {
-      return html("state 校验失败，请重新登录。", 400);
-    }
+        const returnedState = url.searchParams.get("state");
+        if (returnedState !== state) {
+          return html("state 校验失败，请重新登录。", 400);
+        }
 
-    const error = url.searchParams.get("error");
-    if (error) {
-      const description = url.searchParams.get("error_description") ?? error;
-      console.error(`授权失败：${description}`);
-      finish(server, 1);
-      return html(`授权失败：${description}`, 400);
-    }
+        const error = url.searchParams.get("error");
+        if (error) {
+          const description = url.searchParams.get("error_description") ?? error;
+          console.error(`授权失败：${description}`);
+          finish(server, 1);
+          return html(`授权失败：${description}`, 400);
+        }
 
-    const code = url.searchParams.get("code");
-    if (!code) {
-      console.error("回调里没有 code。");
-      finish(server, 1);
-      return html("回调里没有 code。", 400);
-    }
+        const code = url.searchParams.get("code");
+        if (!code) {
+          console.error("回调里没有 code。");
+          finish(server, 1);
+          return html("回调里没有 code。", 400);
+        }
 
-    try {
-      const token = await exchangeAuthorizationCode(config, code);
-      await new TokenStore(config).saveUserToken(token);
+        try {
+          const token = await exchangeAuthorizationCode(config, code);
+          await new TokenStore(config).saveUserToken(token);
 
-      if (!token.refreshToken) {
-        console.warn(
-          "警告：没有拿到 refresh_token。请确认应用已开通 offline_access 权限，否则两小时后需要重新登录。",
-        );
-      }
+          if (!token.refreshToken) {
+            console.warn(
+              "警告：没有拿到 refresh_token。请确认应用已开通 offline_access 权限，否则两小时后需要重新登录。",
+            );
+          }
 
-      let userName: string | undefined;
-      try {
-        const client = new FeishuClient(config);
-        const user = await client.api.get<Raw>("/open-apis/authen/v1/user_info", {
-          tokenType: "user",
-        });
-        userName = asString(user.name);
-      } catch {
-        // 打印用户名失败不影响登录结果。
-      }
+          let userName: string | undefined;
+          try {
+            const client = new FeishuClient(config);
+            const user = await client.api.get<Raw>("/open-apis/authen/v1/user_info", {
+              tokenType: "user",
+            });
+            userName = asString(user.name);
+          } catch {
+            // 打印用户名失败不影响登录结果。
+          }
 
-      console.log(`授权成功${userName ? `：${userName}` : ""}。`);
-      console.log(`token 已保存到 ${config.tokenFile}`);
-      finish(server, 0);
-      return html("授权成功，可以关闭此页面。");
-    } catch (error) {
-      const message = error instanceof FeishuError ? error.message : String(error);
-      console.error(`换取 user_access_token 失败：${message}`);
-      finish(server, 1);
-      return html(`登录失败：${message}`, 500);
-    }
-  },
-});
+          console.log(`授权成功${userName ? `：${userName}` : ""}。`);
+          console.log(`token 已保存到 ${config.tokenFile}`);
+          finish(server, 0);
+          return html("授权成功，可以关闭此页面。");
+        } catch (error) {
+          const message = error instanceof FeishuError ? error.message : String(error);
+          console.error(`换取 user_access_token 失败：${message}`);
+          finish(server, 1);
+          return html(`登录失败：${message}`, 500);
+        }
+      },
+    });
+  } catch (error) {
+    clearTimeout(timeout);
+    throw new Error(
+      `无法监听授权回调端口 ${port}，请检查占用并同步修改 FEISHU_OAUTH_REDIRECT_URI 和飞书重定向地址。`,
+      { cause: error },
+    );
+  }
+}
+const server = listenForCallback();
 
 console.log("请在浏览器中完成飞书授权：");
 console.log(authUrl.toString());

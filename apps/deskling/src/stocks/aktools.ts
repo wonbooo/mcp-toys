@@ -1,4 +1,4 @@
-const AKTOOLS_KEY = 'deskling.aktools.url';
+export const AKTOOLS_KEY = 'deskling.aktools.url';
 export const DEFAULT_AKTOOLS_URL = 'http://127.0.0.1:8080';
 
 export function readAktoolsUrl(): string {
@@ -9,13 +9,23 @@ export function readAktoolsUrl(): string {
   }
 }
 
-export function writeAktoolsUrl(value: string): void {
+export function writeAktoolsUrl(value: string): boolean {
   try {
     const url = value.trim().replace(/\/+$/, '') || DEFAULT_AKTOOLS_URL;
+    const parsed = new URL(url);
+    if (
+      !['http:', 'https:'].includes(parsed.protocol) ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    )
+      return false;
     localStorage.setItem(AKTOOLS_KEY, url);
     window.dispatchEvent(new Event('deskling:aktools-changed'));
+    return true;
   } catch {
-    /* 存储不可用时只影响当前会话 */
+    return false;
   }
 }
 

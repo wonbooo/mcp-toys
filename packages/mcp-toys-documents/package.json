@@ -1,0 +1,14 @@
+{
+  "name": "mcp-toys-documents",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "mcp-toys-operations": "workspace:*",
+    "mcp-toys-local": "workspace:*",
+    "fflate": "^0.8.4",
+    "saxes": "^6.0.0",
+    "unpdf": "^3.1.0"
+  }
+}

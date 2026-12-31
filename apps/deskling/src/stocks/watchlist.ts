@@ -1,3 +1,4 @@
+import { saveRows } from '../market/storage';
 import { parseStockEntry, type StockEntry } from './model';
 
 export const MAX_STOCKS = 12;
@@ -42,15 +43,15 @@ export function readStockWatchlist(): StockEntry[] {
   }
 }
 
-export function writeStockWatchlist(value: readonly StockEntry[]): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(
-      STOCK_WATCHLIST_STORAGE_KEY,
-      JSON.stringify(normalizeStockWatchlist(value)),
-    );
-    window.dispatchEvent(new Event('deskling:watchlist-changed'));
-  } catch {
-    /* 无痕模式或存储被禁用 */
-  }
+export function writeStockWatchlist(
+  value: readonly StockEntry[],
+  expected?: readonly StockEntry[],
+): boolean {
+  return saveRows(
+    STOCK_WATCHLIST_STORAGE_KEY,
+    value,
+    normalizeStockWatchlist,
+    'deskling:watchlist-changed',
+    expected,
+  );
 }

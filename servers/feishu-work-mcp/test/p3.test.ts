@@ -3,12 +3,14 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FeishuClient, type FeishuClientConfig } from "feishu-client";
 import { createServer } from "../src/server.ts";
+import { call } from "./confirmed.ts";
 import { type Route, startMock } from "./mock.ts";
 
 let createFolderBody: Record<string, unknown> | undefined;
 let moveBody: Record<string, unknown> | undefined;
 let deleteFileType: string | null = null;
 let eventQuery: Record<string, string | null> | undefined;
+let docRevision = 11;
 let deleteBlockBody: Record<string, unknown> | undefined;
 let commentCreateBody: Record<string, unknown> | undefined;
 let commentCreateFileType: string | null = null;
@@ -104,6 +106,10 @@ const routes = new Map<string, Route>([
     },
   ],
   [
+    "/open-apis/docx/v1/documents/doc1",
+    () => Response.json({ code: 0, data: { document: { revision_id: docRevision } } }),
+  ],
+  [
     "/open-apis/docx/v1/documents/doc1/blocks",
     () =>
       Response.json({
@@ -122,6 +128,8 @@ const routes = new Map<string, Route>([
   [
     "/open-apis/docx/v1/documents/doc1/blocks/b1/children/batch_delete",
     async (_url, request) => {
+      expect(_url.searchParams.get("document_revision_id")).toBe("11");
+      expect(_url.searchParams.get("client_token")).toBeTruthy();
       deleteBlockBody = (await request.json()) as Record<string, unknown>;
       return Response.json({ code: 0, data: { document_revision_id: 12 } });
     },
@@ -298,7 +306,7 @@ test("P3 read tools return comments, block deletion targets, and approvals", asy
 
     const comments = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_list_comments",
           arguments: { fileToken: "doc1", fileType: "docx", isSolved: false, limit: 10 },
         }),
@@ -322,7 +330,7 @@ test("P3 read tools return comments, block deletion targets, and approvals", asy
 
     const definition = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_get_approval_definition",
           arguments: { approvalCode: "AC1" },
         }),
@@ -344,7 +352,7 @@ test("P3 read tools return comments, block deletion targets, and approvals", asy
     const isoEnd = "2026-12-02T00:00:00+08:00";
     const list = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_list_approval_instances",
           arguments: { approvalCode: "AC1", startTime: isoStart, endTime: isoEnd },
         }),
@@ -358,7 +366,7 @@ test("P3 read tools return comments, block deletion targets, and approvals", asy
 
     const detail = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_get_approval_instance",
           arguments: { instanceId: "INS1" },
         }),
@@ -382,7 +390,7 @@ test("P3 read tools return comments, block deletion targets, and approvals", asy
 
     const queried = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_query_approval_instances",
           arguments: {
             userId: "ou_1",
@@ -430,9 +438,27 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
   try {
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
+    const req = { name: "feishu_delete_doc_block", arguments: { document: "doc1", blockId: "c1" } };
+    const plan = await client.callTool(req);
+    expect(plan.isError).not.toBe(true);
+    docRevision = 12;
+    try {
+      const changed = await client.callTool({
+        ...req,
+        arguments: {
+          ...req.arguments,
+          confirm: true,
+          previewId: (plan.structuredContent as { previewId: string }).previewId,
+        },
+      });
+      expect(changed.isError).toBe(true);
+      expect(deleteBlockBody).toBeUndefined();
+    } finally {
+      docRevision = 11;
+    }
     const folderDryRun = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_create_drive_folder",
           arguments: { name: "周报归档" },
         }),
@@ -443,7 +469,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
 
     const folder = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_create_drive_folder",
           arguments: { name: "周报归档", folderToken: "fld_parent", confirm: true },
         }),
@@ -455,7 +481,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
 
     const moved = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_move_drive_file",
           arguments: {
             fileToken: "file1",
@@ -471,7 +497,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
 
     const deleted = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_delete_drive_file",
           arguments: { fileToken: "file1", type: "file", confirm: true },
         }),
@@ -482,7 +508,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
 
     const subscribed = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_subscribe_drive_events",
           arguments: { fileToken: "file1", fileType: "docx", confirm: true },
         }),
@@ -494,7 +520,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
 
     const subscription = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_get_drive_event_subscription",
           arguments: { fileToken: "file1", fileType: "docx" },
         }),
@@ -504,7 +530,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
 
     const unsubscribed = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_unsubscribe_drive_events",
           arguments: { fileToken: "file1", fileType: "docx", confirm: true },
         }),
@@ -514,7 +540,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
 
     const blockDryRun = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_delete_doc_block",
           arguments: { document: "doc1", blockId: "c1" },
         }),
@@ -525,7 +551,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
 
     const block = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_delete_doc_block",
           arguments: { document: "doc1", blockId: "c1", confirm: true },
         }),
@@ -546,7 +572,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
 
     const created = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_create_comment",
           arguments: { fileToken: "doc1", fileType: "docx", text: "整体没问题", confirm: true },
         }),
@@ -569,7 +595,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
 
     const replied = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_reply_comment",
           arguments: {
             fileToken: "doc1",
@@ -589,7 +615,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
 
     const resolved = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_resolve_comment",
           arguments: { fileToken: "doc1", fileType: "docx", commentId: "cm1", confirm: true },
         }),
@@ -599,7 +625,7 @@ test("P3 write tools gate, delete blocks, and manage comments and drive", async 
     expect(resolved.isSolved).toBe(true);
     expect(commentPatchBody).toEqual({ is_solved: true });
 
-    const folderEvent = await client.callTool({
+    const folderEvent = await call(client, {
       name: "feishu_subscribe_drive_events",
       arguments: {
         fileToken: "file1",
@@ -631,7 +657,7 @@ test("P3 write tools are rejected without FEISHU_ENABLE_WRITE", async () => {
       ["feishu_create_comment", { fileToken: "doc1", fileType: "docx", text: "hi", confirm: true }],
       ["feishu_delete_doc_block", { document: "doc1", blockId: "c1", confirm: true }],
     ] as const) {
-      const result = await client.callTool({ name, arguments: args });
+      const result = await call(client, { name, arguments: args });
       expect(result.isError).toBe(true);
       expect(textOf(result)).toContain("FEISHU_ENABLE_WRITE");
     }

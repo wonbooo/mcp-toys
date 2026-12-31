@@ -54,7 +54,7 @@ export function loadClientConfig(env: Env = process.env): FeishuClientConfig {
   }
 
   const oauthRedirectUri =
-    nonEmpty(env.FEISHU_OAUTH_REDIRECT_URI) ?? "http://localhost:3001/callback";
+    nonEmpty(env.FEISHU_OAUTH_REDIRECT_URI) ?? "http://localhost:17341/callback";
   assertHttpUrl(oauthRedirectUri, "FEISHU_OAUTH_REDIRECT_URI");
 
   const accountsHost = baseUrl.includes("larksuite.com")

@@ -1,0 +1,4 @@
+2026-12-24 09:01:00.215 INFO traceId=demo-18 开始预占 SKU-A
+2026-12-24 09:01:00.780 ERROR traceId=demo-18 预占失败，可用数量 1，申请数量 2
+    at Stock.reserve(Stock.java:42)
+2026-12-24 09:07:10.000 WARN traceId=demo-27 预占失败

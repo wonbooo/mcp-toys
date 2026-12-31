@@ -144,3 +144,32 @@ describe("HttpApi", () => {
     }
   });
 });
+
+test("服务端限制页长时以 pageTotal 续查，循环页面明确截断", async () => {
+  const mock = startMock(
+    new Map<string, Route>([
+      [
+        "/items",
+        (url) =>
+          Response.json({
+            items: [{ id: Number(url.searchParams.get("pageID")) }],
+            pager: { pageTotal: 3, recTotal: 3 },
+          }),
+      ],
+      ["/stuck", () => Response.json({ items: [{ id: 1 }], pager: { pageTotal: 3, recTotal: 3 } })],
+      ["/bad", () => new Response("<html>login</html>")],
+    ]),
+  );
+  try {
+    const api = new HttpApi(config({ baseUrl: mock.baseUrl, token: "tkn" }));
+    const result = await api.getAll("/items", "items", { pageSize: 1000 });
+    expect(result.items).toHaveLength(3);
+    expect(result.truncated).toBe(false);
+    const stuck = await api.getAll("/stuck", "items");
+    expect(stuck.truncated).toBe(true);
+    expect(stuck.pages).toBe(2);
+    await expect(api.get("/bad")).rejects.toThrow();
+  } finally {
+    mock.server.stop(true);
+  }
+});

@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FeishuClient, type FeishuClientConfig } from "feishu-client";
 import { createServer } from "../src/server.ts";
+import { call } from "./confirmed.ts";
 import { type Route, startMock } from "./mock.ts";
 
 let searchBody: Record<string, unknown> | undefined;
@@ -197,7 +198,7 @@ test("P2 read tools return metadata, search results, sheet caps, and page tokens
 
     const sheets = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_list_sheets",
           arguments: { spreadsheet: "sht1" },
         }),
@@ -209,7 +210,7 @@ test("P2 read tools return metadata, search results, sheet caps, and page tokens
 
     const cappedByRows = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_read_sheet",
           arguments: { spreadsheet: "sht1", range: "s1!A1:A3", maxRows: 2 },
         }),
@@ -221,7 +222,7 @@ test("P2 read tools return metadata, search results, sheet caps, and page tokens
 
     const cappedByChars = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_read_sheet",
           arguments: { spreadsheet: "sht1", range: "s1!A1:A3", maxChars: 1000 },
         }),
@@ -232,7 +233,7 @@ test("P2 read tools return metadata, search results, sheet caps, and page tokens
 
     const docs = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_search_docs",
           arguments: { query: "周报", count: 3, offset: 2 },
         }),
@@ -247,7 +248,7 @@ test("P2 read tools return metadata, search results, sheet caps, and page tokens
 
     const blocks = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_list_doc_blocks",
           arguments: { document: "doc1", limit: 2 },
         }),
@@ -260,7 +261,7 @@ test("P2 read tools return metadata, search results, sheet caps, and page tokens
 
     const nextBlocks = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_list_doc_blocks",
           arguments: { document: "doc1", limit: 2, pageToken: "pt2" },
         }),
@@ -271,7 +272,7 @@ test("P2 read tools return metadata, search results, sheet caps, and page tokens
 
     const tasks = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_list_my_tasks",
           arguments: { limit: 1 },
         }),
@@ -282,7 +283,7 @@ test("P2 read tools return metadata, search results, sheet caps, and page tokens
 
     const nextTasks = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_list_my_tasks",
           arguments: { limit: 1, pageToken: "tp2" },
         }),
@@ -300,6 +301,8 @@ test("P2 read tools return metadata, search results, sheet caps, and page tokens
 test("P2 write tools gate, update blocks, and upload/download files", async () => {
   resetCaptures();
   const uploadPath = join(tmpdir(), `feishu-upload-${process.pid}.txt`);
+  const oldRoot = process.env.FEISHU_DOWNLOAD_ROOT;
+  process.env.FEISHU_DOWNLOAD_ROOT = tmpdir();
   const downloadPath = join(tmpdir(), `feishu-download-${process.pid}.txt`);
   const jsonPath = join(tmpdir(), `feishu-json-${process.pid}.json`);
   const badPath = join(tmpdir(), `feishu-bad-${process.pid}.bin`);
@@ -318,7 +321,7 @@ test("P2 write tools gate, update blocks, and upload/download files", async () =
 
     const patchDryRun = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_update_doc_block",
           arguments: { document: "doc1", blockId: "b1", text: "新内容" },
         }),
@@ -329,7 +332,7 @@ test("P2 write tools gate, update blocks, and upload/download files", async () =
 
     const patched = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_update_doc_block",
           arguments: { document: "doc1", blockId: "b1", text: "新内容", confirm: true },
         }),
@@ -344,7 +347,7 @@ test("P2 write tools gate, update blocks, and upload/download files", async () =
 
     const uploadDryRun = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_upload_drive_file",
           arguments: { filePath: uploadPath },
         }),
@@ -355,7 +358,7 @@ test("P2 write tools gate, update blocks, and upload/download files", async () =
 
     const uploaded = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_upload_drive_file",
           arguments: { filePath: uploadPath, confirm: true },
         }),
@@ -371,9 +374,63 @@ test("P2 write tools gate, update blocks, and upload/download files", async () =
     expect(uploadForm?.size).toBe("5");
     expect(uploadContent).toBe("hello");
 
+    for (const name of ["feishu_download_drive_file", "feishu_download_export"]) {
+      const args = { fileToken: "file1", outputPath: downloadPath, confirm: false };
+      const dry = await client.callTool({ name, arguments: args });
+      expect(dry.structuredContent).toMatchObject({
+        operationStatus: "preview",
+        preview: { overwrite: false },
+      });
+      expect(await Bun.file(downloadPath).exists()).toBe(false);
+      const noPreview = await client.callTool({ name, arguments: { ...args, confirm: true } });
+      expect(noPreview.isError).toBe(true);
+      expect(await Bun.file(downloadPath).exists()).toBe(false);
+    }
+    const racePath = `${downloadPath}.race`;
+    try {
+      const download = () =>
+        call(client, {
+          name: "feishu_download_drive_file",
+          arguments: { fileToken: "file1", outputPath: racePath },
+        });
+      const attempts = await Promise.all([download(), download()]);
+      expect(attempts.filter((a) => a.isError)).toHaveLength(1);
+      expect(await Bun.file(racePath).text()).toBe("hello");
+      const request = {
+        name: "feishu_download_drive_file",
+        arguments: { fileToken: "file1", outputPath: racePath, overwrite: true },
+      };
+      const first = await client.callTool(request);
+      await Bun.write(racePath, "other window");
+      const changed = await client.callTool({
+        ...request,
+        arguments: {
+          ...request.arguments,
+          confirm: true,
+          previewId: (first.structuredContent as Record<string, unknown>).previewId,
+        },
+      });
+      expect(changed.isError).toBe(true);
+      const oldLimit = process.env.FEISHU_DOWNLOAD_MAX_BYTES;
+      try {
+        process.env.FEISHU_DOWNLOAD_MAX_BYTES = "3";
+        const tooLarge = await call(client, {
+          ...request,
+          arguments: { ...request.arguments, confirm: true },
+        });
+        expect(tooLarge.isError).toBe(true);
+        expect(textOf(tooLarge)).toContain("限额");
+        expect(await Bun.file(racePath).text()).toBe("other window");
+      } finally {
+        if (oldLimit === undefined) delete process.env.FEISHU_DOWNLOAD_MAX_BYTES;
+        else process.env.FEISHU_DOWNLOAD_MAX_BYTES = oldLimit;
+      }
+    } finally {
+      await rm(racePath, { force: true });
+    }
     const downloaded = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_download_drive_file",
           arguments: { fileToken: "file1", outputPath: downloadPath },
         }),
@@ -383,7 +440,7 @@ test("P2 write tools gate, update blocks, and upload/download files", async () =
     expect(downloaded.outputPath).toBe(downloadPath);
     expect(await Bun.file(downloadPath).text()).toBe("hello");
 
-    const blockedOverwrite = await client.callTool({
+    const blockedOverwrite = await call(client, {
       name: "feishu_download_drive_file",
       arguments: { fileToken: "file1", outputPath: downloadPath },
     });
@@ -392,9 +449,14 @@ test("P2 write tools gate, update blocks, and upload/download files", async () =
 
     const overwritten = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_download_drive_file",
-          arguments: { fileToken: "file1", outputPath: downloadPath, overwrite: true },
+          arguments: {
+            fileToken: "file1",
+            outputPath: downloadPath,
+            overwrite: true,
+            confirm: true,
+          },
         }),
       ),
     ) as { bytes?: number };
@@ -402,7 +464,7 @@ test("P2 write tools gate, update blocks, and upload/download files", async () =
 
     const jsonDownloaded = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_download_drive_file",
           arguments: { fileToken: "file2", outputPath: jsonPath },
         }),
@@ -411,7 +473,7 @@ test("P2 write tools gate, update blocks, and upload/download files", async () =
     expect(jsonDownloaded.bytes).toBe(17);
     expect(await Bun.file(jsonPath).text()).toBe('{"hello":"world"}');
 
-    const badDownload = await client.callTool({
+    const badDownload = await call(client, {
       name: "feishu_download_drive_file",
       arguments: { fileToken: "bad", outputPath: badPath },
     });
@@ -422,6 +484,8 @@ test("P2 write tools gate, update blocks, and upload/download files", async () =
     await server.close();
     mock.server.stop(true);
     await rm(uploadPath, { force: true });
+    if (oldRoot === undefined) delete process.env.FEISHU_DOWNLOAD_ROOT;
+    else process.env.FEISHU_DOWNLOAD_ROOT = oldRoot;
     await rm(downloadPath, { force: true });
     await rm(jsonPath, { force: true });
     await rm(badPath, { force: true });
@@ -441,7 +505,7 @@ test("P2 write tools are rejected without FEISHU_ENABLE_WRITE", async () => {
   try {
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
-    const blockResult = await client.callTool({
+    const blockResult = await call(client, {
       name: "feishu_update_doc_block",
       arguments: { document: "doc1", blockId: "b1", text: "新内容", confirm: true },
     });
@@ -449,7 +513,7 @@ test("P2 write tools are rejected without FEISHU_ENABLE_WRITE", async () => {
     expect(textOf(blockResult)).toContain("FEISHU_ENABLE_WRITE");
     expect(blockPatchBody).toBeUndefined();
 
-    const uploadResult = await client.callTool({
+    const uploadResult = await call(client, {
       name: "feishu_upload_drive_file",
       arguments: { filePath: uploadPath, confirm: true },
     });

@@ -62,7 +62,7 @@ pub fn definitions() -> Value {
             "function": {
                 "name": "list_todos",
                 "description": "读取用户的待办清单（含 id、正文、到期时间、完成状态）。",
-                "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+                "parameters": { "type": "object", "properties": {"keyword":{"type":"string"},"done":{"type":"boolean"},"offset":{"type":"integer","minimum":0,"description":"从第几条开始，使用上页 nextOffset"}}, "additionalProperties": false }
             }
         },
         {
@@ -129,7 +129,20 @@ pub fn definitions() -> Value {
     ])
 }
 
-pub async fn execute(app: &tauri::AppHandle, name: &str, args: &Value) -> ToolOutcome {
+fn confirm_change(app: &tauri::AppHandle, text: String) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    app.dialog()
+        .message(text)
+        .title("确认更改待办")
+        .buttons(MessageDialogButtons::OkCancel)
+        .blocking_show()
+}
+pub async fn execute(
+    app: &tauri::AppHandle,
+    name: &str,
+    args: &Value,
+    cancelled: impl Fn() -> bool,
+) -> ToolOutcome {
     match name {
         "get_time" => {
             let now = Local::now();
@@ -167,9 +180,28 @@ pub async fn execute(app: &tauri::AppHandle, name: &str, args: &Value) -> ToolOu
             }))
         }
         "list_todos" => {
-            let todos = crate::todos::load(app);
+            let todos = match crate::todos::load(app) {
+                Ok(v) => v,
+                Err(e) => return error(e),
+            };
+            let keyword = args
+                .get("keyword")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_lowercase();
+            let done = args.get("done").and_then(Value::as_bool);
+            let todos: Vec<_> = todos
+                .into_iter()
+                .filter(|t| {
+                    t.text.to_lowercase().contains(&keyword)
+                        && done.is_none_or(|expected| t.done == expected)
+                })
+                .collect();
+            let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let end = offset.saturating_add(50).min(todos.len());
             let list: Vec<Value> = todos
                 .iter()
+                .skip(offset)
                 .take(50)
                 .map(|todo| {
                     json!({
@@ -180,7 +212,9 @@ pub async fn execute(app: &tauri::AppHandle, name: &str, args: &Value) -> ToolOu
                     })
                 })
                 .collect();
-            ok(json!({ "ok": true, "todos": list }))
+            ok(
+                json!({ "ok": true, "todos": list,"total":todos.len(),"remaining":todos.len()-end,"nextOffset":if end<todos.len(){Some(end)}else{None} }),
+            )
         }
         "add_todo" => {
             let Some(text) = args.get("text").and_then(Value::as_str) else {
@@ -190,20 +224,43 @@ pub async fn execute(app: &tauri::AppHandle, name: &str, args: &Value) -> ToolOu
                 .get("dueAt")
                 .and_then(Value::as_i64)
                 .filter(|value| *value > 0);
+            let date = due_at
+                .and_then(chrono::DateTime::from_timestamp_millis)
+                .map(|d| {
+                    d.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_else(|| "无期限".to_string());
+            if text.chars().count() > 200 {
+                return error("正文超过 200 字，请精简");
+            }
+            if !confirm_change(app, format!("新增 {text}\n到期时间 {date}")) {
+                return error("用户未授权，请停止重试");
+            }
+            let Ok(_guard) = crate::ai::HISTORY_LOCK.lock() else {
+                return error("会话锁不可用");
+            };
+            if cancelled() {
+                return error("会话已取消，未修改待办");
+            }
             match crate::todos::add_todo(app, text, due_at) {
-                Ok(todo) => ToolOutcome {
-                    content: json!({
-                        "ok": true,
-                        "todo": {
-                            "id": todo.id,
-                            "text": todo.text,
-                            "dueAt": todo.due_at,
-                            "done": todo.done
-                        }
-                    }),
-                    effect: None,
-                    todos_changed: true,
-                },
+                Ok(todo) => {
+                    crate::todos::remember_change(&todo, None);
+                    ToolOutcome {
+                        content: json!({
+                            "ok": true,
+                            "todo": {
+                                "id": todo.id,"stamp":todo.updated_at,
+                                "text": todo.text,
+                                "dueAt": todo.due_at,
+                                "done": todo.done
+                            }
+                        }),
+                        effect: None,
+                        todos_changed: true,
+                    }
+                }
                 Err(message) => error(message),
             }
         }
@@ -211,19 +268,38 @@ pub async fn execute(app: &tauri::AppHandle, name: &str, args: &Value) -> ToolOu
             let Some(id) = args.get("id").and_then(Value::as_str) else {
                 return error("id 必填");
             };
-            match crate::todos::complete_todo(app, id) {
-                Ok(todo) => ToolOutcome {
-                    content: json!({
-                        "ok": true,
-                        "todo": {
-                            "id": todo.id,
-                            "text": todo.text,
-                            "done": todo.done
-                        }
-                    }),
-                    effect: None,
-                    todos_changed: true,
-                },
+            let old = match crate::todos::load(app) {
+                Ok(list) => list.into_iter().find(|t| t.id == id),
+                Err(e) => return error(e),
+            };
+            let Some(old) = old else {
+                return error("待办不存在");
+            };
+            if !confirm_change(app, format!("完成「{}」？\n编号 {}", old.text, old.id)) {
+                return error("用户未授权，请停止重试");
+            }
+            let Ok(_guard) = crate::ai::HISTORY_LOCK.lock() else {
+                return error("会话锁不可用");
+            };
+            if cancelled() {
+                return error("会话已取消，未修改待办");
+            }
+            match crate::todos::complete_todo(app, id, &old) {
+                Ok(todo) => {
+                    crate::todos::remember_change(&todo, Some(old));
+                    ToolOutcome {
+                        content: json!({
+                            "ok": true,
+                            "todo": {
+                                "id": todo.id,"stamp":todo.updated_at,
+                                "text": todo.text,
+                                "done": todo.done
+                            }
+                        }),
+                        effect: None,
+                        todos_changed: true,
+                    }
+                }
                 Err(message) => error(message),
             }
         }

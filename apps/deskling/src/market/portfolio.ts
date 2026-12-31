@@ -58,6 +58,7 @@ export function toCny(
   usdCny: number,
   usdHkd: number,
 ): number | null {
+  if (amount === 0) return 0;
   if (currency === 'CNY') return amount;
   if (!Number.isFinite(usdCny) || usdCny <= 0) return null;
   if (currency === 'USD') return amount * usdCny;

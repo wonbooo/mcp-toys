@@ -62,7 +62,7 @@ export interface DesktopBridge {
   hide(): Promise<void>;
   log(line: string): Promise<void>;
   /** 弹一条系统通知；权限被拒或环境不支持时静默跳过。 */
-  notify(title: string, body: string): Promise<void>;
+  notify(title: string, body: string): Promise<boolean>;
   /** 上报本宠物的运动快照（跨窗口互撞/HTTP 状态）。 */
   reportPetState(state: PetState): Promise<void>;
   /** 读取其它宠物的最新快照。 */
@@ -111,7 +111,7 @@ class TauriBridge implements DesktopBridge {
     await invoke('debug_log', { line });
   }
 
-  async notify(title: string, body: string): Promise<void> {
+  async notify(title: string, body: string): Promise<boolean> {
     try {
       const { isPermissionGranted, requestPermission, sendNotification } = await import(
         '@tauri-apps/plugin-notification'
@@ -119,8 +119,9 @@ class TauriBridge implements DesktopBridge {
       let granted = await isPermissionGranted();
       if (!granted) granted = (await requestPermission()) === 'granted';
       if (granted) sendNotification({ title, body });
+      return granted;
     } catch {
-      /* 插件不可用或用户拒绝 */
+      return false;
     }
   }
 
@@ -177,13 +178,14 @@ class BrowserBridge implements DesktopBridge {
     console.log('[deskling]', line);
   }
 
-  async notify(title: string, body: string): Promise<void> {
-    if (!('Notification' in window)) return;
+  async notify(title: string, body: string): Promise<boolean> {
+    if (!('Notification' in window)) return false;
     try {
       if (Notification.permission === 'default') await Notification.requestPermission();
       if (Notification.permission === 'granted') new Notification(title, { body });
+      return Notification.permission === 'granted';
     } catch {
-      /* 浏览器权限被拒 */
+      return false;
     }
   }
 

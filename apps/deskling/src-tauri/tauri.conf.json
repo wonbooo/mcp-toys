@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.deskling.app",
   "build": {
-    "beforeDevCommand": "bun run prepare:runtime --slim && bun run dev",
+    "beforeDevCommand": "bun run prepare:desktop && bun run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "bun run prepare:runtime --slim && bun run build",
+    "beforeBuildCommand": "bun run prepare:desktop && bun run build",
     "frontendDist": "../dist"
   },
   "app": {

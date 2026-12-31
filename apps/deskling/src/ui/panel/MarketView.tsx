@@ -10,6 +10,7 @@ import {
 } from '../../market/biquote';
 import { searchCatalog } from '../../market/catalog';
 import { globalGroup, readGroup, writeGroup } from '../../market/groups';
+import { globalLive } from '../../market/quotes';
 import { useMarketQuotes } from '../../market/useMarketQuotes';
 import { useWatchlist } from '../../market/useWatchlist';
 import { isSymbol, MAX_WATCHLIST, normalizeWatchlist } from '../../market/watchlist';
@@ -163,7 +164,7 @@ export function MarketView({ active }: { active: boolean }) {
           displayWatchlist.map((symbol, index) => {
             const quote = quotes[symbol];
             const badge = quote ? statusLabel(quote) : '';
-            const live = quote?.marketState === 'open' && !quote.stale;
+            const live = !!quote && globalLive(quote);
             const toneKey = live && quote ? changeTone(quote.dayDiffPercent) : 'flat';
             const tone = TONE_CLASS[toneKey];
             const arrow = toneKey === 'up' ? '▲ ' : toneKey === 'down' ? '▼ ' : '';

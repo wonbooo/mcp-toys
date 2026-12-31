@@ -4,6 +4,8 @@
 
 ## 能力
 
+- `ZentaoDomain` 提供统一的产品、执行、任务、Bug 和个人工作查询。`listMyTasks({ view: "completed", finishedFrom, finishedTo })` 可以在分页前按实际完成者及日期区间筛选。日期取实例记录的自然日，范围包括首尾日期。
+
 - `ZentaoClient`：请求封装、Token / 账号密码登录、401 自动重登、分页、错误归一。
 - `ENDPOINTS`：从 OpenAPI 生成的 119 个端点（43 个 GET、76 个写操作），含路径参数、查询参数、请求体字段和可翻页集合键。
 - `resolvePath`：路径参数校验和替换。

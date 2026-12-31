@@ -118,6 +118,92 @@ impl Default for SystemState {
     }
 }
 
+fn process_tree(
+    root: sysinfo::Pid,
+    parents: &[(sysinfo::Pid, Option<sysinfo::Pid>)],
+) -> std::collections::HashSet<sysinfo::Pid> {
+    let mut children = std::collections::HashSet::from([root]);
+    loop {
+        let before = children.len();
+        for (pid, parent) in parents {
+            if parent.is_some_and(|p| children.contains(&p)) {
+                children.insert(*pid);
+            }
+        }
+        if children.len() == before {
+            return children;
+        }
+    }
+}
+
+#[test]
+fn diagnostics_include_only_the_current_process_tree() {
+    use sysinfo::Pid;
+    let id = Pid::from_u32;
+    let tree = process_tree(
+        id(1),
+        &[
+            (id(4), Some(id(3))),
+            (id(2), None),
+            (id(3), Some(id(1))),
+            (id(5), Some(id(2))),
+        ],
+    );
+    assert_eq!(tree.len(), 3);
+    assert!(tree.contains(&id(4)));
+    assert!(!tree.contains(&id(5)));
+}
+
+/// 按需采样，避免在所有窗口中常驻资源监控。只返回聚合值。
+#[tauri::command]
+pub async fn desktop_diagnostics(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use tauri::Manager;
+    let visible = ["pet", "pet-2", "pet-3"]
+        .iter()
+        .filter(|label| {
+            app.get_webview_window(label)
+                .is_some_and(|w| w.is_visible().unwrap_or(false))
+        })
+        .count();
+    tauri::async_runtime::spawn_blocking(move || process_sample(visible))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn process_sample(visible: usize) -> Result<serde_json::Value, String> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
+    let root = sysinfo::Pid::from_u32(std::process::id());
+    let mut system = System::new().map_err(|e| e.to_string())?;
+    let kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+    std::thread::sleep(Duration::from_secs(1));
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+    let parents: Vec<_> = system
+        .processes()
+        .iter()
+        .map(|(pid, p)| (*pid, p.parent()))
+        .collect();
+    let tree = process_tree(root, &parents);
+    let mut memory = 0u64;
+    let mut cpu = 0f32;
+    for pid in &tree {
+        if let Some(p) = system.process(*pid) {
+            memory = memory.saturating_add(p.memory());
+            cpu += p.cpu_usage();
+        }
+    }
+    Ok(serde_json::json!({"visible":visible,"processCount":tree.len(),"memory":memory,"cpu":cpu}))
+}
+
+#[test]
+#[cfg(target_os = "windows")]
+fn diagnostics_measure_resident_memory() {
+    let sample = process_sample(1).unwrap();
+    assert!(sample["memory"].as_u64().unwrap() > 0);
+    assert!(sample["cpu"].as_f64().unwrap() >= 0.);
+    assert_eq!(sample["visible"], 1);
+}
+
 fn normalized_mount(disk: &sysinfo::Disk) -> String {
     let mount = disk.mount_point().to_string_lossy().to_string();
     let trimmed = mount.trim_end_matches(['\\', '/']);

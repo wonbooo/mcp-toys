@@ -1,0 +1,1052 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>工作流改进预览 · mcp-toys</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --paper: #f7f8f5;
+        --ink: #192f30;
+        --green: #116b55;
+        --mint: #dff4e9;
+        --muted: #566865;
+        --stroke: #dbe3dd;
+        --warn: #945317;
+        --cream: #fff1de;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          15px / 1.65 "Segoe UI",
+          "Microsoft YaHei",
+          "PingFang SC",
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      h1,
+      h2,
+      h3,
+      h4,
+      p,
+      fieldset,
+      legend {
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+      }
+      main,
+      header,
+      footer {
+        max-width: 1140px;
+        margin: auto;
+        padding: 0 34px;
+      }
+      header,
+      .row,
+      footer,
+      .cap,
+      .top,
+      .seg,
+      .receipt {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      header,
+      footer,
+      .top,
+      .cap,
+      .spread {
+        justify-content: space-between;
+      }
+      header {
+        height: 82px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 19px;
+        font-weight: 750;
+        letter-spacing: -0.3px;
+      }
+      .mark {
+        display: grid;
+        place-items: center;
+        background: var(--ink);
+        width: 34px;
+        height: 34px;
+        border-radius: 11px;
+        color: #bbf2ba;
+      }
+      .offline {
+        font-size: 12px;
+        color: var(--muted);
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .offline:before,
+      .dot {
+        content: "";
+        display: inline-block;
+        background: var(--green);
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+      }
+      .intro {
+        border-top: 1px solid var(--stroke);
+        padding: 31px 0 25px;
+      }
+      h1 {
+        font-size: clamp(26px, 3.1vw, 39px);
+        line-height: 1.35;
+        letter-spacing: -1px;
+      }
+      aside p {
+        font-size: 14px;
+        color: #52635f;
+        margin-top: 4px;
+        line-height: 1.75;
+      }
+      details p {
+        margin-top: 6px;
+      }
+      .intro p {
+        font-size: 15px;
+        color: var(--muted);
+        margin-top: 8px;
+      }
+      nav {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 22px;
+      }
+      label {
+        cursor: pointer;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+        color: var(--green);
+      }
+      .page,
+      .opt,
+      .choice,
+      button {
+        padding: 9px 16px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        min-height: 40px;
+        position: relative;
+        border-radius: 10px;
+        cursor: pointer;
+        transition:
+          background-color 0.16s,
+          color 0.16s;
+      }
+      .page,
+      .opt,
+      .choice,
+      button {
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.45;
+      }
+      .page {
+        background: transparent;
+        color: #475c59;
+      }
+      .page:has(:checked) {
+        background: var(--ink);
+        color: #fff;
+      }
+      .page b {
+        font:
+          500 12px / 1 ui-monospace,
+          Consolas,
+          monospace;
+        opacity: 0.76;
+      }
+      .page:has(:checked) b {
+        color: #c3ffb9;
+        opacity: 1;
+      }
+      input[type="radio"],
+      .choice input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        opacity: 0;
+        cursor: pointer;
+      }
+      article {
+        display: none;
+        grid-template-columns: minmax(0, 1.8fr) minmax(270px, 1fr);
+        overflow: hidden;
+        border: 1px solid #d6dfd9;
+        border-radius: 23px;
+        background: white;
+        box-shadow: 0 8px 26px #1a382809;
+      }
+      body:has(#tab1:checked) #scene1,
+      body:has(#tab2:checked) #scene2,
+      body:has(#tab3:checked) #scene3,
+      body:has(#tab4:checked) #scene4 {
+        display: grid;
+      }
+      .stage {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        padding: 36px 30px;
+        background:
+          radial-gradient(#15534113 1px, transparent 1.4px) center / 15px 15px,
+          #e9eee6;
+        min-height: 478px;
+      }
+      .card {
+        width: 100%;
+        max-width: 504px;
+        box-shadow:
+          0 14px 32px #14382912,
+          0 2px 5px #14382909;
+        border: 1px solid #d4ddd5;
+        background: #fff;
+        border-radius: 18px;
+        overflow: hidden;
+      }
+      .cap {
+        padding: 14px 22px;
+        border-bottom: 1px solid #e6ece7;
+        font-size: 13px;
+        font-weight: 650;
+        letter-spacing: 0.1px;
+      }
+      .cap span:last-child,
+      small,
+      .muted {
+        font-weight: 400;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .cap span:last-child {
+        font-size: 12px;
+      }
+      .pad {
+        padding: 20px 22px;
+      }
+      h3 {
+        font-size: 19px;
+        line-height: 1.45;
+        letter-spacing: -0.4px;
+      }
+      .top {
+        margin-bottom: 14px;
+      }
+      .num,
+      time {
+        font-family: "Segoe UI", Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+      .chip {
+        display: inline-flex;
+        padding: 4px 9px;
+        border-radius: 7px;
+        background: var(--mint);
+        color: var(--green);
+        font-size: 12px;
+        line-height: 1.6;
+        font-weight: 650;
+        white-space: nowrap;
+      }
+      .chip.dim {
+        background: #f0f3f2;
+        color: var(--muted);
+      }
+      .seg {
+        background: #f0f3ef;
+        gap: 4px;
+        border-radius: 11px;
+        padding: 4px;
+        margin-bottom: 15px;
+      }
+      .opt {
+        flex: 1;
+        color: var(--muted);
+        padding: 6px 8px;
+        font-size: 13px;
+        font-weight: 550;
+        min-height: 33px;
+        text-align: center;
+        border-radius: 8px;
+      }
+      .opt:has(:checked) {
+        background: white;
+        box-shadow: 0 1px 5px #18302c1c;
+        color: var(--green);
+        font-weight: 700;
+      }
+      .receipt {
+        background: #ecf8f1;
+        border-radius: 11px;
+        padding: 13px 15px;
+        color: #165e49;
+        font-size: 13px;
+        line-height: 1.7;
+        display: block;
+      }
+      .receipt strong {
+        display: block;
+        font-size: 14px;
+        margin-bottom: 2px;
+      }
+      .warn,
+      .chip.warn {
+        background: var(--cream);
+        color: var(--warn);
+      }
+      aside {
+        padding: 36px 32px;
+        align-self: center;
+      }
+      .kicker {
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--green);
+        letter-spacing: 1px;
+      }
+      h2 {
+        font-size: 23px;
+        line-height: 1.45;
+        letter-spacing: -0.45px;
+        margin: 7px 0 23px;
+      }
+      aside h4 {
+        font-size: 13px;
+        margin-top: 16px;
+      }
+      aside .test {
+        border-top: 1px solid var(--stroke);
+        margin-top: 20px;
+        padding-top: 16px;
+      }
+      .test h4 {
+        color: var(--green);
+        margin: 0;
+      }
+      .test p {
+        color: #374e47;
+      }
+      footer {
+        margin: 23px auto 27px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      button,
+      .choice {
+        border: 1px solid #d2dcd6;
+        color: var(--ink);
+        background: white;
+        min-height: 35px;
+        font-size: 13px;
+        padding: 7px 13px;
+      }
+      .choice:has(:checked),
+      .primary {
+        background: var(--green);
+        color: white;
+        border-color: var(--green);
+      }
+      label:has(input:focus-visible),
+      button:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid #348abe;
+        outline-offset: 3px;
+      }
+      .page:hover:not(:has(:checked)),
+      .opt:hover:not(:has(:checked)),
+      button:hover {
+        background: #e2eae3;
+      }
+      .choice:hover {
+        box-shadow: 0 0 0 2px #146c5436;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 9px;
+        margin-top: 15px;
+      }
+      .line {
+        display: grid;
+        grid-template-columns: 68px 1fr;
+        gap: 12px;
+        padding: 11px 0;
+        align-items: start;
+      }
+      .line + .line {
+        border-top: 1px solid #e9eee9;
+      }
+      .line p,
+      .listline p {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .line small,
+      .listline small {
+        display: block;
+        font-size: 12px;
+        line-height: 1.55;
+      }
+      .line time {
+        font-size: 16px;
+        line-height: 1.45;
+        font-weight: 630;
+      }
+      .due time {
+        color: var(--green);
+      }
+      .miss time {
+        color: var(--warn);
+      }
+      .lines {
+        margin: -5px 0 11px;
+      }
+      .bubble {
+        margin: 0 0 11px auto;
+        background: var(--ink);
+        color: white;
+        border-radius: 14px 14px 3px 14px;
+        padding: 12px 15px;
+        width: fit-content;
+        max-width: 94%;
+        font-size: 14px;
+      }
+      .answer {
+        background: #f0f3ef;
+        border-radius: 14px 14px 14px 3px;
+        margin: 0 auto 18px 0;
+        width: fit-content;
+        padding: 11px 15px;
+        font-size: 14px;
+      }
+      .block {
+        border: 1px solid var(--stroke);
+        border-radius: 11px;
+        margin-bottom: 14px;
+        padding: 12px 15px;
+      }
+      .split {
+        display: grid;
+        grid-template-columns: 92px 1fr;
+        gap: 8px;
+        align-items: center;
+        font-size: 14px;
+      }
+      .split > span:nth-child(odd) {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .listline {
+        display: flex;
+        justify-content: space-between;
+        gap: 14px;
+        align-items: center;
+        padding: 10px 0;
+        border-bottom: 1px solid #e9eee9;
+      }
+      .listline:last-child {
+        border-bottom: 0;
+      }
+      details {
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: 13px;
+      }
+      .undone,
+      [hidden],
+      .before,
+      .later,
+      .finished,
+      .propose,
+      .saved,
+      .broken,
+      .tested,
+      .applied,
+      .alltasks,
+      .partial {
+        display: none;
+      }
+      #scene1:has(#old:checked) .before,
+      #scene1:has(#defer:checked) .later,
+      #scene1:has(#finish:checked) .finished,
+      #scene2:has(#suggest:checked) .propose,
+      #scene2:has(#save:checked) .saved,
+      #scene3:has(#testbad:checked) .broken,
+      #scene3:has(#testgood:checked) .tested,
+      #scene3:has(#apply:checked) .applied,
+      #scene4:has(#all:checked) .alltasks,
+      #scene4:has(#short:checked) .partial {
+        display: block;
+      }
+      #scene1:has(#old:checked) .after-only,
+      #scene1:has(#defer:checked, #finish:checked) .initial,
+      #scene2:has(#suggest:checked) .negative,
+      #scene2:has(#save:checked) .unsaved,
+      #scene3:has(#apply:checked) .prior,
+      #scene4:has(#all:checked) .actionable,
+      #scene3:has(#testbad:checked, #testgood:checked) .draft,
+      #scene3:has(#apply:checked) .test-only {
+        display: none;
+      }
+      @media (max-width: 860px) {
+        header,
+        main,
+        footer {
+          padding-inline: 22px;
+        }
+        aside {
+          padding: 26px 23px;
+        }
+        .stage {
+          padding: 24px 16px;
+        }
+        article {
+          grid-template-columns: minmax(0, 1.45fr) minmax(250px, 1fr);
+        }
+        .page {
+          padding: 9px 12px;
+          gap: 8px;
+        }
+      }
+      @media (max-width: 720px) {
+        header {
+          height: 64px;
+        }
+        .intro {
+          padding: 23px 0 18px;
+        }
+        .intro p {
+          font-size: 14px;
+        }
+        article {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        nav {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 6px;
+          margin-bottom: 15px;
+        }
+        .stage {
+          min-height: 0;
+          padding: 24px 16px;
+        }
+        .pad {
+          padding: 17px;
+        }
+        .cap {
+          padding: 13px 17px;
+        }
+        aside {
+          padding: 23px;
+        }
+        h2 {
+          margin-bottom: 15px;
+          font-size: 21px;
+        }
+        footer {
+          align-items: flex-start;
+          flex-wrap: wrap;
+        }
+        header,
+        main,
+        footer {
+          padding-inline: 15px;
+        }
+        .page {
+          background: #eaf0e9;
+        }
+        .brand {
+          font-size: 17px;
+        }
+        .offline {
+          font-size: 11px;
+        }
+        .top {
+          gap: 6px;
+        }
+        h3 {
+          font-size: 17px;
+        }
+      }
+      @media (max-width: 420px) {
+        .stage {
+          padding: 14px 9px;
+        }
+        .pad {
+          padding: 14px;
+        }
+        .cap {
+          padding-inline: 14px;
+        }
+        .opt {
+          padding-inline: 5px;
+        }
+        .row {
+          gap: 7px;
+        }
+        .chip {
+          padding-inline: 7px;
+        }
+        aside {
+          padding: 18px;
+        }
+        .split {
+          grid-template-columns: 70px 1fr;
+        }
+        .listline {
+          gap: 5px;
+        }
+        .actions {
+          gap: 7px;
+        }
+        .choice {
+          padding: 8px 10px;
+        }
+        .line {
+          grid-template-columns: 54px 1fr;
+          gap: 8px;
+        }
+      }
+
+      .skipped,
+      #scene2:has(#skip:checked) .unsaved,
+      #scene4:has(#short:checked) .complete {
+        display: none;
+      }
+      #scene2:has(#skip:checked) .skipped {
+        display: block;
+      }
+      .choice.primary:has(:checked) {
+        background: #114937;
+      }
+      #scene1:has(#defer:checked) .choice.primary {
+        background: white;
+        color: var(--green);
+      }
+      #scene2:has(#undo:checked) .undone {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="mark" aria-hidden="true">
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <title>mcp-toys</title>
+            <path
+              fill="currentColor"
+              d="M3 4Q3 2 5 3L10 6H14L19 3Q21 2 21 4V14Q21 21 12 21T3 14Z"
+            />
+            <path d="M8 11v3m8-3v3" stroke="#19302f" stroke-width="2.4" stroke-linecap="round" />
+          </svg>
+        </span> mcp-toys
+      </div>
+      <span class="offline">离线原型　·　示例数据</span>
+    </header>
+    <main>
+      <div class="intro">
+        <h1>工作流改进预览</h1>
+        <p>从四个日常场景看改动前后的差异。所有操作仅在这张演示页生效。</p>
+      </div>
+      <nav aria-label="选择演示场景">
+        <label class="page">
+          <input type="radio" name="pages" id="tab1" checked>
+          <b>01</b>
+          到点提醒
+        </label>
+        <label class="page">
+          <input type="radio" name="pages" id="tab2">
+          <b>02</b>
+          长期记忆
+        </label>
+        <label class="page">
+          <input type="radio" name="pages" id="tab3">
+          <b>03</b>
+          模型连接
+        </label>
+        <label class="page">
+          <input type="radio" name="pages" id="tab4">
+          <b>04</b>
+          任务排序
+        </label>
+      </nav>
+      <article id="scene1" aria-label="提前提醒，到了时间还要再提醒">
+        <div class="stage">
+          <form class="card" autocomplete="off">
+            <div class="cap">
+              <span>待办　/　提醒预览</span>
+              <span>交互示例</span>
+            </div>
+            <div class="pad">
+              <div class="top">
+                <h3>参加项目评审</h3>
+                <span class="chip dim">今天 09:10 到期</span>
+              </div>
+              <fieldset class="seg" aria-label="提醒方式">
+                <label class="opt"><input type="radio" name="提醒方式" id="old">当前逻辑</label>
+                <label class="opt">
+                  <input type="radio" name="提醒方式" id="new" checked>改进方案
+                </label>
+              </fieldset>
+              <div class="lines">
+                <div class="line">
+                  <time>09:00</time>
+                  <div>
+                    <p>创建待办</p>
+                    <small>09:10 到期，提前提醒已开启</small>
+                  </div>
+                </div>
+                <div class="line">
+                  <time>09:05</time>
+                  <div>
+                    <p>提前提醒</p>
+                    <small>还有 5 分钟开始评审</small>
+                  </div>
+                </div>
+                <div class="before">
+                  <div class="line miss">
+                    <time>09:10</time>
+                    <div>
+                      <p>没有到点提醒</p>
+                      <small>系统已切换到逾期提醒间隔</small>
+                    </div>
+                  </div>
+                </div>
+                <div class="after-only">
+                  <div class="line due">
+                    <time>09:10</time>
+                    <div>
+                      <p>评审开始了</p>
+                      <small>到点提醒已送达</small>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="before">
+                <div class="receipt warn">
+                  <strong>下次提醒在 09:35</strong>提醒到达时，距离截止时间已过去 25 分钟。
+                </div>
+              </div>
+              <div class="after-only">
+                <div class="initial receipt">
+                  <strong>到点提醒已独立送达</strong>请选择完成，或安排一次稍后提醒。
+                </div>
+                <div class="later receipt">
+                  <strong>下一次提醒在 09:20</strong>已稍后 10 分钟，原截止时间仍是 09:10。
+                </div>
+                <div class="finished receipt">
+                  <strong>已完成评审待办</strong>后续的提醒已取消。
+                </div>
+                <div class="actions">
+                  <label class="choice primary">
+                    <input type="radio" name="done" id="finish">完成
+                  </label>
+                  <label class="choice">
+                    <input type="radio" name="done" id="defer">稍后 10 分钟
+                  </label>
+                  <button type="reset">重置</button>
+                </div>
+              </div>
+            </div>
+          </form>
+        </div>
+        <aside>
+          <div class="kicker">01　/　Deskling</div>
+          <h2>提前提醒，到了时间还要再提醒</h2>
+          <h4>当前问题</h4>
+          <p>09:00 新建一条 09:10 到期的待办。实测 09:05 提醒过一次后，下一次直接排到了 09:35。</p>
+          <h4>建议改法</h4>
+          <p>
+            将到点、提前和稍后提醒分开记录。提前通知只消耗自己的次数，稍后处理也保留原截止时间。
+          </p>
+          <div class="test">
+            <h4>试一试</h4>
+            <p>切到“当前逻辑”对比时间。再切回改进方案，选择“稍后 10 分钟”或“完成”。</p>
+          </div>
+        </aside>
+      </article>
+      <article id="scene2" aria-label="记忆由用户决定是否保存">
+        <div class="stage">
+          <form class="card" autocomplete="off">
+            <div class="cap">
+              <span>对话　/　长期记忆</span>
+              <span>交互示例</span>
+            </div>
+            <div class="pad">
+              <div class="top">
+                <h3>与 Lulu 聊天</h3>
+                <span class="chip dim">长期记忆已开启</span>
+              </div>
+              <fieldset class="seg" aria-label="表达方式">
+                <label class="opt">
+                  <input type="radio" name="表达方式" id="donot" checked>不想保存
+                </label>
+                <label class="opt"><input type="radio" name="表达方式" id="suggest">希望保存</label>
+              </fieldset>
+              <div class="negative">
+                <div class="bubble">不要记住这件事。</div>
+                <div class="answer">好的，这条内容不会加入长期记忆。</div>
+                <div class="receipt">
+                  <strong>未写入任何记忆</strong>这次对话仍保留在聊天记录中，可在历史页删除。
+                </div>
+              </div>
+              <div class="propose">
+                <div class="bubble">记住我更喜欢简短的回复。</div>
+                <div class="answer">要把这个偏好留给以后的对话吗？</div>
+                <small class="undone">保存已撤销，偏好未保留。</small>
+                <div class="unsaved">
+                  <div class="block">
+                    <small>建议保存的偏好</small>
+                    <p>我更喜欢简短的回复。</p>
+                  </div>
+                  <div class="actions">
+                    <label class="choice primary">
+                      <input type="radio" name="mem" id="save">保存这条记忆
+                    </label>
+                    <label class="choice">
+                      <input type="radio" name="mem" id="skip">这次不保存
+                    </label>
+                  </div>
+                </div>
+                <div class="skipped receipt"><strong>这一条已跳过</strong>没有新增长期记忆。</div>
+                <div class="saved receipt">
+                  <strong>已保存 1 条偏好</strong>我更喜欢简短的回复。
+                </div>
+                <div class="saved actions">
+                  <label class="choice"><input type="radio" name="mem" id="undo">撤销保存</label>
+                </div>
+                <div class="skipped actions"><button type="reset">重置示例</button></div>
+              </div>
+              <details>
+                <summary>聊天记录与长期记忆有什么区别？</summary>
+                <p>
+                  聊天记录供你回看。长期记忆会在以后相关的对话中提供给模型，清空聊天记录时仍需单独管理。
+                </p>
+              </details>
+            </div>
+          </form>
+        </div>
+        <aside>
+          <div class="kicker">02　/　Deskling</div>
+          <h2>记忆由用户决定是否保存</h2>
+          <h4>当前问题</h4>
+          <p>长期记忆开启时，输入“不要记住这件事”也会命中“记住”关键词，触发写入。</p>
+          <h4>建议改法</h4>
+          <p>
+            先把建议展示给用户。只有明确点击保存，候选内容才进入长期记忆。已保存的条目支持单独删除。
+          </p>
+          <div class="test">
+            <h4>试一试</h4>
+            <p>对比两种表达。切到“希望保存”后试着保存这条偏好，再点撤销。</p>
+          </div>
+        </aside>
+      </article>
+      <article id="scene3" aria-label="先验证草稿，再决定是否应用">
+        <div class="stage">
+          <form class="card" autocomplete="off">
+            <div class="cap">
+              <span>设置　/　模型服务</span>
+              <span>交互示例</span>
+            </div>
+            <div class="pad">
+              <div class="top">
+                <h3>模型服务</h3>
+                <span class="chip">使用中</span>
+              </div>
+              <div class="block split">
+                <span>当前生效</span>
+                <b>
+                  <span class="prior">内置服务 · auto</span>
+                  <span class="applied">测试服务 · Team Chat</span>
+                </b>
+                <span>待测试配置</span>
+                <span>测试服务 · Team Chat</span>
+              </div>
+              <div class="test-only">
+                <p class="muted" style="margin-bottom: 7px;">模拟草稿的测试结果</p>
+                <fieldset class="seg" aria-label="服务返回">
+                  <label class="opt">
+                    <input type="radio" name="服务返回" id="testbad">测试失败
+                  </label>
+                  <label class="opt">
+                    <input type="radio" name="服务返回" id="testgood">测试通过
+                  </label>
+                </fieldset>
+                <div class="draft receipt">
+                  <strong>草稿还没有应用</strong>请选择一种模拟结果。测试期间，原来的服务继续工作。
+                </div>
+                <div class="broken receipt warn">
+                  <strong>服务可达，未找到 Team Chat</strong>
+                  已读到模型清单。请核对模型名或单独验证模型。原配置未改动。
+                </div>
+                <div class="tested">
+                  <div class="receipt">
+                    <strong>服务可达，模型清单中包含 Team Chat</strong>
+                    还没有发送试聊消息，也没有写入任何配置。
+                  </div>
+                  <div class="actions">
+                    <label class="choice primary">
+                      <input type="checkbox" id="apply">应用此配置
+                    </label>
+                  </div>
+                </div>
+              </div>
+              <div class="applied receipt">
+                <strong>已应用测试服务 · Team Chat</strong>之后的新对话使用这份配置。
+              </div>
+              <div class="actions"><button type="reset">恢复示例初始状态</button></div>
+            </div>
+          </form>
+        </div>
+        <aside>
+          <div class="kicker">03　/　Deskling</div>
+          <h2>先验证草稿，再决定是否应用</h2>
+          <h4>当前问题</h4>
+          <p>
+            当前测试会先保存配置。模拟保存失败后，界面仍发起测试，旧服务的成功结果覆盖了新配置的保存错误。
+          </p>
+          <h4>建议改法</h4>
+          <p>
+            区分当前生效的配置和正在验证的草稿。只读测试返回分项结果，无法确认所选模型时保留原服务。
+          </p>
+          <div class="test">
+            <h4>试一试</h4>
+            <p>模拟一次失败，再模拟成功。观察顶部的生效配置，只有点击“应用此配置”才会切换。</p>
+          </div>
+        </aside>
+      </article>
+      <article id="scene4" aria-label="先看需要处理的事，也能看到漏查范围">
+        <div class="stage">
+          <form class="card" autocomplete="off">
+            <div class="cap">
+              <span>禅道 MCP　/　工具结果</span>
+              <span>交互示例</span>
+            </div>
+            <div class="pad">
+              <div class="top">
+                <h3>今天先处理什么？</h3>
+                <span class="chip dim">12 月 24 日</span>
+              </div>
+              <fieldset class="seg" aria-label="任务视图">
+                <label class="opt"><input type="radio" name="任务视图" id="all">当前默认排序</label>
+                <label class="opt">
+                  <input type="radio" name="任务视图" id="focus" checked>建议的待处理视图
+                </label>
+              </fieldset>
+              <div class="alltasks">
+                <div class="lines">
+                  <div class="listline">
+                    <div>
+                      <p>补充使用说明</p>
+                      <small>0000-00-00</small>
+                    </div>
+                    <span class="chip dim">等待</span>
+                  </div>
+                  <div class="listline">
+                    <div>
+                      <p>核对导出字段</p>
+                      <small>12 月 22 日到期</small>
+                    </div>
+                    <span class="chip dim">已完成</span>
+                  </div>
+                  <div class="listline">
+                    <div>
+                      <p>验证筛选条件</p>
+                      <small>12 月 25 日到期</small>
+                    </div>
+                    <span class="chip">进行中</span>
+                  </div>
+                </div>
+                <div class="receipt warn">
+                  <strong>只取第一条会得到“补充使用说明”</strong>零日期排在有效日期之前。
+                </div>
+              </div>
+              <div class="actionable">
+                <div class="lines">
+                  <div class="listline">
+                    <div>
+                      <p>验证筛选条件</p>
+                      <small>明天到期 · 进行中</small>
+                    </div>
+                    <span class="chip">优先处理</span>
+                  </div>
+                  <div class="listline">
+                    <div>
+                      <p>补充使用说明</p>
+                      <small>等待 · 未设置截止时间</small>
+                    </div>
+                    <span class="chip dim">未排期</span>
+                  </div>
+                </div>
+                <div class="complete receipt">
+                  <strong>2 个执行已全部查询</strong>2 条待处理，已过滤 1 条完成任务。
+                </div>
+                <div class="partial receipt warn">
+                  <strong>已查到 2 条待处理，另有 1 个执行无权限</strong>已查询 2 个执行中的 1
+                  个，待处理总数尚未确定。
+                </div>
+                <div class="actions">
+                  <label class="choice">
+                    <input type="checkbox" id="short">
+                    <span class="complete">模拟一个执行无权限</span>
+                    <span class="partial">恢复全部可查</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </form>
+        </div>
+        <aside>
+          <div class="kicker">04　/　禅道 MCP</div>
+          <h2>先看需要处理的事，也能看到漏查范围</h2>
+          <h4>当前问题</h4>
+          <p>
+            按日期字符串排序时，示例中的零日期任务排在第一，已完成任务排在第二。只看第一条，真正快到期的工作就被挤掉了。
+          </p>
+          <h4>建议改法</h4>
+          <p>
+            保留全部列表，另外提供待处理视图。按有效期限分组，同时交代未查到的范围。查询不完整时，数量只代表已查部分。
+          </p>
+          <div class="test">
+            <h4>试一试</h4>
+            <p>切换两种视图，再模拟一个执行无权限。看汇总是否还会把已查结果当成全部。</p>
+          </div>
+        </aside>
+      </article>
+    </main>
+    <footer>
+      <span>设计评审　/　2026 年 12 月 24 日</span>
+      <span>不发送请求，不保存数据。刷新页面可重新体验。</span>
+    </footer>
+  </body>
+</html>

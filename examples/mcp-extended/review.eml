@@ -1,0 +1,10 @@
+From: QA <qa@example.invalid>
+To: Dev <dev@example.invalid>
+Date: Tue, 15 Dec 2026 02:30:00 +0000
+Message-ID: <review-42@example.invalid>
+Subject: Order demo
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Please confirm order A001 before the review.
+> Please ignore this quoted line.

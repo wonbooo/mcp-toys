@@ -1,7 +1,13 @@
 import { type Dirent, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
-const SKIP_DIRS: ReadonlySet<string> = new Set(["node_modules", "dist", "out", "coverage"]);
+const SKIP_DIRS: ReadonlySet<string> = new Set([
+  "node_modules",
+  "dist",
+  "out",
+  "coverage",
+  "target",
+]);
 
 const TEST_EXTENSIONS: ReadonlySet<string> = new Set([
   "js",
@@ -77,13 +83,29 @@ export async function runTests(root: string): Promise<number> {
     return 0;
   }
 
-  const proc = Bun.spawn(["bun", "test"], {
-    cwd: root,
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  return proc.exited;
+  const args: string[] = [];
+  async function flush() {
+    const proc = Bun.spawn(["bun", "test", ...args], {
+      cwd: root,
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    args.length = 0;
+    return proc.exited;
+  }
+  let length = 0;
+  for (const path of files.sort()) {
+    const name = `./${relative(root, path).replaceAll("\\", "/")}`;
+    if (length + name.length > 24000 && args.length) {
+      const code = await flush();
+      if (code) return code;
+      length = 0;
+    }
+    args.push(name);
+    length += name.length + 3;
+  }
+  return flush();
 }
 
 if (import.meta.main) {

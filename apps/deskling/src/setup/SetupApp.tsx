@@ -1,7 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { open } from '@tauri-apps/plugin-dialog';
+import { useCallback, useEffect, useState } from 'react';
 
 type BootstrapItem = {
   id: string;
@@ -60,7 +61,6 @@ export function SetupApp() {
   const [progress, setProgress] = useState<Record<string, BootstrapProgress>>({});
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const autoStarted = useRef(false);
 
   const refresh = useCallback(async () => {
     const next = await invoke<BootstrapStatus>('bootstrap_status');
@@ -80,6 +80,7 @@ export function SetupApp() {
     void listen<BootstrapProgress>('bootstrap-progress', (event) => {
       if (!alive) return;
       setBusy(true);
+      if (event.payload.phase === 'done') void refresh();
       setProgress((current) => ({ ...current, [event.payload.item]: event.payload }));
     }).then((unlisten) => unlisteners.push(unlisten));
 
@@ -93,7 +94,7 @@ export function SetupApp() {
 
     void listen('bootstrap-opened', () => {
       if (!alive) return;
-      autoStarted.current = false;
+
       void refresh().catch(() => {});
     }).then((unlisten) => unlisteners.push(unlisten));
 
@@ -103,21 +104,11 @@ export function SetupApp() {
     };
   }, [refresh]);
 
-  // 首次打开自动开始；已经有下载在跑时不重复触发。
-  useEffect(() => {
-    if (!status || status.ready || status.running || autoStarted.current) return;
-    autoStarted.current = true;
-    setBusy(true);
-    void invoke('bootstrap_start').catch((error: unknown) => {
-      setBusy(false);
-      setErrors([String(error)]);
-    });
-  }, [status]);
-
-  const start = useCallback(() => {
+  const start = useCallback((component = 'pets') => {
+    setProgress({});
     setErrors([]);
     setBusy(true);
-    void invoke('bootstrap_start').catch((error: unknown) => {
+    void invoke('bootstrap_start', { component }).catch((error: unknown) => {
       setBusy(false);
       setErrors([String(error)]);
     });
@@ -160,14 +151,70 @@ export function SetupApp() {
       <header className="px-6 pt-6 pb-4">
         <h1 className="text-[20px] font-semibold">准备 Deskling</h1>
         <p className="mt-1 text-[12px] leading-relaxed text-[rgba(43,43,43,0.55)]">
-          首次启动需要下载宠物素材、FreeLLMAPI 路由器和本地运行时。素材来自 GitHub
-          Releases，路由器来自 npm，运行时来自 Node.js、Bun 和 ffmpeg
-          的官方/发行版静态构建；只在第一次准备，之后直接启动。macOS 还会把动画转成
-          HEVC，透明背景才能正常显示。
+          只需准备宠物素材即可进入。macOS 还需要转码。语音需要
+          Node，内置模型需要路由器，素材加工需要 Bun 和 ffmpeg。修复会将旧包移至应用数据目录保留。
         </p>
       </header>
 
       <main className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto px-6 pb-4">
+        <div className="flex flex-wrap gap-1">
+          <button
+            type="button"
+            className="cute-btn"
+            disabled={busy}
+            onClick={() => void refresh().catch((e) => setErrors([String(e)]))}
+          >
+            检查资源
+          </button>
+          <button
+            type="button"
+            className="cute-btn"
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm('重新下载默认素材并备份旧目录？')) start('repair');
+            }}
+          >
+            修复素材
+          </button>
+          <button
+            type="button"
+            className="cute-btn"
+            disabled={busy}
+            onClick={async () => {
+              try {
+                const path = await open({
+                  multiple: false,
+                  filters: [{ name: 'Lulu 素材包', extensions: ['zip'] }],
+                });
+                if (!path || !window.confirm('安装此本地 ZIP 并保留旧目录？')) return;
+                setBusy(true);
+                await invoke('bootstrap_offline', { path });
+                setErrors([]);
+                setProgress({});
+                await refresh();
+              } catch (e) {
+                setErrors([String(e)]);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            离线 ZIP
+          </button>
+          {status?.items
+            .filter((i) => !i.required && !i.ready && i.id !== 'pipeline')
+            .map((i) => (
+              <button
+                type="button"
+                className="cute-btn"
+                key={i.id}
+                disabled={busy}
+                onClick={() => start(i.id)}
+              >
+                安装 {i.label}
+              </button>
+            ))}
+        </div>
         {status?.items.map((item) => {
           const current = item.ready ? undefined : progress[item.id];
           const done = item.ready || current?.phase === 'done';
@@ -241,7 +288,14 @@ export function SetupApp() {
                 ? '正在准备…'
                 : ''}
         </span>
-        <button type="button" className="cute-btn" onClick={() => void getCurrentWindow().hide()}>
+        <button
+          type="button"
+          className="cute-btn"
+          onClick={() => {
+            if (busy) cancel();
+            void getCurrentWindow().hide();
+          }}
+        >
           稍后
         </button>
         {busy ? (
@@ -249,9 +303,9 @@ export function SetupApp() {
             取消
           </button>
         ) : (
-          !status?.ready && (
-            <button type="button" className="cute-btn" onClick={start}>
-              重试
+          !status?.petReady && (
+            <button type="button" className="cute-btn" onClick={() => start()}>
+              准备必需资源
             </button>
           )
         )}

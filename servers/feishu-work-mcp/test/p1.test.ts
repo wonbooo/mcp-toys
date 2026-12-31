@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FeishuClient, type FeishuClientConfig } from "feishu-client";
 import { createServer } from "../src/server.ts";
+import { call } from "./confirmed.ts";
 import { type Route, startMock } from "./mock.ts";
 
 let taskCreateBody: Record<string, unknown> | undefined;
@@ -255,14 +256,26 @@ const routes = new Map<string, Route>([
     "/open-apis/docx/v1/documents/doc1/blocks/doc1/descendant",
     async (_url, request) => {
       descendantBody = (await request.json()) as Record<string, unknown>;
-      return Response.json({ code: 0, data: { document_revision_id: 7 } });
+      return Response.json({
+        code: 0,
+        data: {
+          document_revision_id: 7,
+          block_id_relations: [{ temporary_block_id: "tmp1", block_id: "real1" }],
+        },
+      });
     },
   ],
   [
     "/open-apis/docx/v1/documents/doc_new/blocks/doc_new/descendant",
     async (_url, request) => {
       descendantBody = (await request.json()) as Record<string, unknown>;
-      return Response.json({ code: 0, data: { document_revision_id: 8 } });
+      return Response.json({
+        code: 0,
+        data: {
+          document_revision_id: 8,
+          block_id_relations: [{ temporary_block_id: "tmp1", block_id: "real1" }],
+        },
+      });
     },
   ],
   [
@@ -294,6 +307,16 @@ const routes = new Map<string, Route>([
   [
     "/open-apis/bitable/v1/apps/app1/tables/tbl1/records/rec1",
     async (_url, request) => {
+      if (request.method === "GET")
+        return Response.json({
+          code: 0,
+          data: {
+            record: {
+              record_id: "rec1",
+              fields: { 状态: bitableUpdateBody ? "已完成" : "处理中" },
+            },
+          },
+        });
       bitableUpdateBody = (await request.json()) as Record<string, unknown>;
       return Response.json({
         code: 0,
@@ -351,7 +374,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const tasks = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_list_my_tasks",
           arguments: { completed: false },
         }),
@@ -363,7 +386,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const createTaskDryRun = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_create_task",
           arguments: { summary: "新任务", due: "2026-12-10T09:00:00+08:00" },
         }),
@@ -374,7 +397,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const createdTask = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_create_task",
           arguments: {
             summary: "新任务",
@@ -400,7 +423,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const completed = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_complete_task",
           arguments: { taskGuid: "t1", confirm: true },
         }),
@@ -415,7 +438,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const events = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_list_events",
           arguments: {
             startTime: "2026-12-05T00:00:00+08:00",
@@ -430,7 +453,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const createEventDryRun = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_create_event",
           arguments: {
             summary: "评审",
@@ -445,7 +468,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const createdEvent = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_create_event",
           arguments: {
             summary: "评审",
@@ -467,12 +490,13 @@ test("P1 tools read and write through the mock API", async () => {
     });
     expect(eventCreateBody?.location).toEqual({ name: "会议室 A" });
     expect(attendeeBody).toEqual({
+      need_notification: true,
       attendees: [{ type: "user", user_id: "ou_2" }],
     });
 
     const freebusy = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_freebusy",
           arguments: {
             userId: "ou_2",
@@ -492,7 +516,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const selfFreebusy = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_freebusy",
           arguments: {
             startTime: "2026-12-05T00:00:00+08:00",
@@ -506,7 +530,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const sheet = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_read_sheet",
           arguments: {
             spreadsheet: "https://example.feishu.cn/sheets/sht1?sheet=s1",
@@ -520,7 +544,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const writeSheetDryRun = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_write_sheet",
           arguments: {
             spreadsheet: "https://example.feishu.cn/sheets/sht1?sheet=s1",
@@ -535,7 +559,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const writeSheet = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_write_sheet",
           arguments: {
             spreadsheet: "https://example.feishu.cn/sheets/sht1?sheet=s1",
@@ -563,7 +587,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const wiki = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_wiki_search",
           arguments: { query: "规范" },
         }),
@@ -575,7 +599,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const appendDryRun = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_append_doc",
           arguments: { document: "doc1", markdown: "追加内容" },
         }),
@@ -586,14 +610,14 @@ test("P1 tools read and write through the mock API", async () => {
 
     const appended = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_append_doc",
           arguments: { document: "doc1", markdown: "追加内容", confirm: true },
         }),
       ),
     ) as { documentId?: string; insertedBlockIds?: string[]; revisionId?: number };
     expect(appended.documentId).toBe("doc1");
-    expect(appended.insertedBlockIds).toEqual(["tmp1"]);
+    expect(appended.insertedBlockIds).toEqual(["real1"]);
     expect(appended.revisionId).toBe(7);
     expect(convertBody).toEqual({ content_type: "markdown", content: "追加内容" });
     expect(descendantBody?.children_id).toEqual(["tmp1"]);
@@ -602,7 +626,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const createdDoc = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_create_doc",
           arguments: { title: "新文档", markdown: "正文", confirm: true },
         }),
@@ -617,7 +641,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const reply = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_reply_message",
           arguments: { messageId: "om_1", text: "收到", confirm: true },
         }),
@@ -629,7 +653,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const newRecord = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_bitable_create_record",
           arguments: {
             appToken: "app1",
@@ -645,7 +669,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const updatedRecord = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_bitable_update_record",
           arguments: {
             appToken: "app1",
@@ -663,7 +687,7 @@ test("P1 tools read and write through the mock API", async () => {
 
     const drive = JSON.parse(
       textOf(
-        await client.callTool({
+        await call(client, {
           name: "feishu_list_drive_files",
           arguments: { folderToken: "fld1", orderBy: "EditedTime", direction: "DESC" },
         }),
@@ -692,7 +716,7 @@ test("P1 write tools are rejected without FEISHU_ENABLE_WRITE", async () => {
   try {
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
-    const result = await client.callTool({
+    const result = await call(client, {
       name: "feishu_create_task",
       arguments: { summary: "新任务", confirm: true },
     });
@@ -700,7 +724,7 @@ test("P1 write tools are rejected without FEISHU_ENABLE_WRITE", async () => {
     expect(textOf(result)).toContain("FEISHU_ENABLE_WRITE");
     expect(taskCreateBody).toBeUndefined();
 
-    const sheetResult = await client.callTool({
+    const sheetResult = await call(client, {
       name: "feishu_write_sheet",
       arguments: {
         spreadsheet: "sht1",

@@ -49,8 +49,8 @@
   document.getElementById('todo-add').click();
   await new Promise((resolve) => setTimeout(resolve, 700));
   return JSON.stringify({
-    list: document.getElementById('todo-list').innerText,
-    panelText: document.getElementById('todo-panel').innerText.slice(0, 450),
+    list: document.getElementById('todo-list').textContent,
+    panelText: document.getElementById('todo-panel').textContent.slice(0, 450),
     dueButton: document.getElementById('todo-due').textContent,
   });
 })();

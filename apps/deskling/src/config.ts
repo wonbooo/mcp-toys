@@ -262,7 +262,7 @@ export function parseJsonc(text: string): unknown {
   let inBlock = false;
   let escaped = false;
   for (let i = 0; i < text.length; i += 1) {
-    const c = text[i]!;
+    const c = text[i];
     const n = text[i + 1];
     if (inLine) {
       if (c === '\n') {
@@ -300,9 +300,11 @@ export function parseJsonc(text: string): unknown {
       i += 1;
       continue;
     }
+    if (c === ']' || c === '}') out = out.replace(/,\s*$/, '');
     out += c;
   }
-  return JSON.parse(out.replace(/,\s*([}\]])/g, '$1'));
+  if (inBlock) throw new SyntaxError('未结束的 JSONC 注释');
+  return JSON.parse(out);
 }
 
 const DEFAULT_MOVE = { minDist: 60, maxDist: 240 };
@@ -564,7 +566,7 @@ function normalize(raw: unknown, pack: string): PetConfig {
   };
 }
 
-function applyOutfit(config: PetConfig, outfitId: string): PetConfig {
+export function applyOutfit(config: PetConfig, outfitId: string): PetConfig {
   const outfit = config.outfits[outfitId] ?? config.outfits.default;
   const id = config.outfits[outfitId] ? outfitId : config.outfits.default ? 'default' : outfitId;
   if (!outfit) return { ...config, outfit: id };
@@ -605,15 +607,6 @@ export async function loadPackBase(pack = 'lulu'): Promise<PetConfig> {
     await loadImportedPacks();
     // 宠物窗和设置窗各自有一份缓存；导入后另一窗口需要重新拉一次。
     if (!importedDirs.has(id)) await loadImportedPacks(true);
-    if (importedDirs.has(id)) {
-      try {
-        const text = await invoke<string>('imported_pet_config', { pack: id });
-        return normalize(parseJsonc(text), id);
-      } catch {
-        // 导入包被删/损坏时回落到默认宠物，避免整个宠物窗启动失败。
-        if (id !== 'lulu') return loadPackBase('lulu');
-      }
-    }
     try {
       const info = await invoke<OverlayInfo>('pet_overlay_info', { pack: id });
       if (info.config) {
@@ -624,6 +617,15 @@ export async function loadPackBase(pack = 'lulu'): Promise<PetConfig> {
       overlayInfoByPack.delete(id);
     } catch {
       overlayInfoByPack.delete(id);
+    }
+    if (importedDirs.has(id)) {
+      try {
+        const text = await invoke<string>('imported_pet_config', { pack: id });
+        return normalize(parseJsonc(text), id);
+      } catch {
+        // 导入包被删/损坏时回落到默认宠物，避免整个宠物窗启动失败。
+        if (id !== 'lulu') return loadPackBase('lulu');
+      }
     }
   }
   const res = await fetch(`/pets/${id}/pet.jsonc`, { cache: 'no-store' });
@@ -677,13 +679,13 @@ export async function loadPacks(): Promise<PetPackInfo[]> {
 
 export function animUrl(name: string, pack = 'lulu'): string {
   const id = safePack(pack);
+  const overlay = overlayInfoByPack.get(id);
+  if (overlay?.assets.has(name) && isTauri) {
+    return convertFileSrc(`${overlay.dir.replace(/[/]+$/, '')}/${ANIM_DIR}/${name}.${ANIM_EXT}`);
+  }
   const dir = importedDirs.get(id);
   if (dir && isTauri) {
     return convertFileSrc(`${dir.replace(/[/]+$/, '')}/${ANIM_DIR}/${name}.${ANIM_EXT}`);
-  }
-  const overlay = overlayInfoByPack.get(id);
-  if (overlay && overlay.assets.has(name) && isTauri) {
-    return convertFileSrc(`${overlay.dir.replace(/[/]+$/, '')}/${ANIM_DIR}/${name}.${ANIM_EXT}`);
   }
   return `/pets/${id}/${ANIM_DIR}/${encodeURIComponent(name)}.${ANIM_EXT}`;
 }

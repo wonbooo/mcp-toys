@@ -10,6 +10,7 @@
     "includes": [
       "**",
       "!bun.lock",
+      "!apps/mcp-toys-center/dist",
       "!apps/deskling/freellmapi",
       "!apps/deskling/src-tauri",
       "!apps/deskling/public",

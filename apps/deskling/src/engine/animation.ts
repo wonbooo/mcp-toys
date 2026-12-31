@@ -17,8 +17,14 @@ export class AnimationPlayer {
   private front: 0 | 1 = 0;
   private currentName = '';
   private generation = 0;
+  private readonly failed = new Set<string>();
 
-  constructor(a: HTMLVideoElement, b: HTMLVideoElement, pack = 'lulu') {
+  constructor(
+    a: HTMLVideoElement,
+    b: HTMLVideoElement,
+    pack = 'lulu',
+    private readonly fallbacks: string[] = [],
+  ) {
     this.a = a;
     this.b = b;
     this.pack = pack;
@@ -44,7 +50,11 @@ export class AnimationPlayer {
       : null;
     el.onerror = () => {
       if (gen === this.generation) {
-        console.warn('[deskling] 动画加载失败', name);
+        this.failed.add(name);
+        el.removeEventListener('loadeddata', onReady);
+        const backup = this.fallbacks.find((n) => !this.failed.has(n));
+        if (backup) this.play(backup, opts);
+        else console.warn('[deskling] 暂无可播放动作，请在资源管理中修复', name);
       }
     };
 
@@ -58,6 +68,7 @@ export class AnimationPlayer {
       old.classList.remove('is-front');
       old.onended = null;
       old.pause();
+      this.failed.delete(name);
       this.front = targetIndex;
       void el.play().catch(() => {});
     };

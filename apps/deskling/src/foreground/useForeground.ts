@@ -86,8 +86,7 @@ export function useForeground(options: Options): ForegroundInfo | null {
           if (
             line &&
             process !== 'deskling' &&
-            pet &&
-            pet.canSpeak() &&
+            pet?.canSpeak() &&
             !pet.isSleeping() &&
             now - lastReact > 30_000
           ) {

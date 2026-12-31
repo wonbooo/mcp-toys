@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { FeishuClientConfig } from "./config.ts";
 import { FeishuError } from "./errors.ts";
@@ -65,6 +65,32 @@ export class TokenStore {
     return Boolean(this.user?.accessToken || this.user?.refreshToken);
   }
 
+  async principal(): Promise<TokenKind> {
+    if (this.config.tokenMode !== "auto") return this.config.tokenMode;
+    return (await this.hasUserToken()) ? "user" : "tenant";
+  }
+
+  async renew(rejected: TokenInfo): Promise<boolean> {
+    if (rejected.kind === "tenant") {
+      if (this.tenant?.value === rejected.token) this.tenant = undefined;
+      await this.getTenantToken();
+      return true;
+    }
+    if (this.config.userAccessToken) return false;
+    await this.ensureUserLoaded();
+    const user = this.user;
+    if (!user) return false;
+    if (user.accessToken !== rejected.token) return true;
+    if (
+      !user.refreshToken ||
+      (user.refreshExpiresAt !== undefined && user.refreshExpiresAt <= Date.now())
+    )
+      return false;
+    user.expiresAt = 0;
+    await this.refreshUserToken(user);
+    return true;
+  }
+
   invalidate(kind: TokenKind): void {
     if (kind === "tenant") {
       this.tenant = undefined;
@@ -83,7 +109,13 @@ export class TokenStore {
     if (!path) return;
 
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, `${JSON.stringify(token, null, 2)}\n`, { mode: 0o600 });
+    const stage = `${path}.${crypto.randomUUID()}.tmp`;
+    try {
+      await writeFile(stage, `${JSON.stringify(token, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+      await rename(stage, path);
+    } finally {
+      await rm(stage, { force: true });
+    }
     try {
       await chmod(path, 0o600);
     } catch {
@@ -256,14 +288,15 @@ export class TokenStore {
 
     try {
       const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-      if (!isRecord(parsed)) return;
+      if (!isRecord(parsed)) throw new Error("token 数据无效");
 
       const fileAppId = asString(parsed.appId);
-      if (this.config.appId && fileAppId && fileAppId !== this.config.appId) return;
+      if (this.config.appId && fileAppId && fileAppId !== this.config.appId)
+        throw new Error("登录应用不匹配");
 
       const accessToken = asString(parsed.accessToken);
       const expiresAt = asNumber(parsed.expiresAt);
-      if (!accessToken || expiresAt === undefined) return;
+      if (!accessToken || expiresAt === undefined) throw new Error("登录信息不完整");
 
       this.user = {
         appId: fileAppId,
@@ -276,8 +309,9 @@ export class TokenStore {
         openId: asString(parsed.openId),
         savedAt: asNumber(parsed.savedAt) ?? 0,
       };
-    } catch {
-      // 没有 token 文件或文件损坏时，视为未登录。
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        throw new FeishuError("用户凭据不可读取或与当前应用不匹配，请重新登录。", { kind: "auth" });
     }
   }
 }

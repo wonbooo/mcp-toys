@@ -152,11 +152,11 @@ export function WeatherView({ env, active }: { env: EnvironmentStore; active: bo
         <>
           {alerts.length > 0 && (
             <div
-              className={`rounded-xl border px-3 py-1.5 text-[11px] leading-snug ${alertTone(alerts[0]!.level)}`}
+              className={`rounded-xl border px-3 py-1.5 text-[11px] leading-snug ${alertTone(alerts[0].level)}`}
               title={facts?.alertsNote}
             >
-              <span className="font-semibold">{alerts[0]!.title}</span>
-              <span className="ml-1">{alerts[0]!.detail}</span>
+              <span className="font-semibold">{alerts[0].title}</span>
+              <span className="ml-1">{alerts[0].detail}</span>
               {alerts.length > 1 && (
                 <span className="ml-1 opacity-60">另有 {alerts.length - 1} 条提醒</span>
               )}

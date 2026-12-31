@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { stockQuotes as fetchStockQuotes } from '../market/quotes';
 import type { StockEntry } from './model';
-import { stockSession, todayInShanghai } from './session';
-import { fetchStockQuotes, MARKET_CLOCK_SYMBOL, type StockQuote } from './tencent';
+import { marketSession, todayInMarket } from './session';
+import type { StockQuote } from './tencent';
 
 /** 开市时 5 秒刷新；休市/收盘后 60 秒刷新一次就够。 */
 const LIVE_REFRESH_MS = 5000;
@@ -54,8 +55,11 @@ export function useStockQuotes(active: boolean, watchlist: readonly StockEntry[]
     void refresh();
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      const clock = quotesRef.current[MARKET_CLOCK_SYMBOL];
-      const live = stockSession().open && clock?.date === todayInShanghai();
+      const live = symbolsRef.current.some(
+        (entry) =>
+          marketSession(entry.market).open &&
+          quotesRef.current[entry.symbol]?.date === todayInMarket(entry.market),
+      );
       const wait = live ? LIVE_REFRESH_MS : IDLE_REFRESH_MS;
       if (Date.now() - lastAttempt.current >= wait) void refresh();
     }, 1000);

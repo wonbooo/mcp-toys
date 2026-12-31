@@ -92,6 +92,7 @@ export class HttpApi {
         query: { ...options.query, recPerPage: pageSize, pageID },
       });
       pages = pageID;
+      const before = items.length;
       const batch = body[key];
       if (!Array.isArray(batch)) {
         throw new ZentaoError(`接口响应缺少数组字段 "${key}"`, { kind: "api", detail: body });
@@ -120,16 +121,22 @@ export class HttpApi {
       if (total !== undefined && items.length >= total) break;
 
       const pageTotal = asNumber(pager?.pageTotal);
-      if (pageTotal !== undefined && pageID >= pageTotal) break;
-      if (batch.length < pageSize) break;
+      const more =
+        pageTotal !== undefined
+          ? pageID < pageTotal
+          : total !== undefined
+            ? items.length < total
+            : batch.length >= (asNumber(pager?.recPerPage) ?? pageSize);
+      if (!more) {
+        truncated = total !== undefined && items.length < total;
+        break;
+      }
+      if (before === items.length || pages >= maxPages) {
+        truncated = true;
+        break;
+      }
     }
-
-    if (total !== undefined && items.length >= total) {
-      truncated = false;
-    } else if (pages >= maxPages && (total === undefined || items.length < total)) {
-      truncated = true;
-    }
-
+    if (total !== undefined && items.length >= total) truncated = false;
     return { items, total: total ?? items.length, truncated, pages };
   }
 
@@ -259,6 +266,14 @@ export class HttpApi {
       });
     }
 
+    if (
+      (!isRecord(body) && !Array.isArray(body)) ||
+      (isRecord(body) && !Object.keys(body).length && response.status !== 204)
+    )
+      throw new ZentaoError("禅道未返回有效业务数据，请检查服务地址。写操作结果未知，请先核对。", {
+        kind: "api",
+        status: response.status,
+      });
     return body as T;
   }
 }

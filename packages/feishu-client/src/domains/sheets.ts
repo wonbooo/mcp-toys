@@ -73,7 +73,13 @@ export class SheetsApi {
         tokenType: "auto",
       },
     );
-    const valueRange = isRecord(data.valueRange) ? data.valueRange : {};
+    if (
+      !isRecord(data.valueRange) ||
+      (data.valueRange.values != null &&
+        (!Array.isArray(data.valueRange.values) || !data.valueRange.values.every(Array.isArray)))
+    )
+      throw new FeishuError("未读取到完整表格范围。", { kind: "config" });
+    const valueRange = data.valueRange;
 
     return {
       spreadsheetToken: asString(data.spreadsheetToken) ?? spreadsheetToken,

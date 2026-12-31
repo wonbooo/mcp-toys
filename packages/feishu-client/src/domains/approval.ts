@@ -1,5 +1,6 @@
 import { FeishuError } from "../errors.ts";
 import type { FeishuHttpClient } from "../http.ts";
+import { collectPages, recordItem } from "../pager.ts";
 import { formatTimestamp, toEpochMillis } from "../time.ts";
 import { asArray, asNumber, asString, isRecord, type Raw } from "../util.ts";
 
@@ -194,64 +195,36 @@ export class ApprovalApi {
     }
 
     const limit = clamp(input.limit ?? 50, 1, 100);
-    const items: ApprovalInstanceSummary[] = [];
-    let pageToken: string | undefined = input.pageToken;
-    let nextPageToken: string | undefined;
-    let pages = 0;
-    let truncated = false;
-    let hasMore = false;
     let count: number | undefined;
+    const result = await collectPages<ApprovalInstanceSummary>({
+      limit,
+      pageSize: 100,
+      pageToken: input.pageToken,
+      key: "instance_list",
+      load: async (size, pageToken) => {
+        const data = await this.api.request<Raw>("POST", "/open-apis/approval/v4/instances/query", {
+          query: {
+            page_size: size,
+            page_token: pageToken,
+            user_id_type: input.userIdType,
+          },
+          body: {
+            user_id: input.userId,
+            approval_code: input.approvalCode,
+            instance_code: input.instanceCode,
+            instance_status: input.instanceStatus,
+            instance_start_time_from: from === undefined ? undefined : String(from),
+            instance_start_time_to: to === undefined ? undefined : String(to),
+          },
+          tokenType: "tenant",
+        });
 
-    for (let page = 1; page <= 20; page += 1) {
-      const data = await this.api.request<Raw>("POST", "/open-apis/approval/v4/instances/query", {
-        query: {
-          page_size: Math.min(limit, 100),
-          page_token: pageToken,
-          user_id_type: input.userIdType,
-        },
-        body: {
-          user_id: input.userId,
-          approval_code: input.approvalCode,
-          instance_code: input.instanceCode,
-          instance_status: input.instanceStatus,
-          instance_start_time_from: from === undefined ? undefined : String(from),
-          instance_start_time_to: to === undefined ? undefined : String(to),
-        },
-        tokenType: "tenant",
-      });
-      pages = page;
-      count = asNumber(data.count) ?? count;
-
-      const batch = asArray(data.instance_list);
-      let consumedAll = true;
-      for (let index = 0; index < batch.length; index += 1) {
-        const raw = batch[index];
-        if (isRecord(raw)) items.push(normalizeQueryItem(raw));
-        if (items.length >= limit) {
-          truncated = true;
-          consumedAll = index === batch.length - 1;
-          break;
-        }
-      }
-      if (truncated) {
-        hasMore = data.has_more === true;
-        nextPageToken = consumedAll && hasMore ? asString(data.page_token) : undefined;
-        if (!hasMore) truncated = false;
-        break;
-      }
-
-      hasMore = data.has_more === true;
-      const next = asString(data.page_token);
-      if (!hasMore || !next) {
-        nextPageToken = undefined;
-        break;
-      }
-      nextPageToken = next;
-      pageToken = next;
-    }
-
-    if (hasMore) truncated = true;
-    return { items, count, truncated, pages, nextPageToken };
+        count = asNumber(data.count) ?? count;
+        return data;
+      },
+      map: (value) => normalizeQueryItem(recordItem(value)),
+    });
+    return { ...result, count };
   }
 }
 

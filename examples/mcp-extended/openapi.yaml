@@ -1,0 +1,46 @@
+openapi: 3.0.3
+info:
+  title: Demo orders
+  version: 1.0.0
+paths:
+  /orders/{id}:
+    get:
+      operationId: getOrder
+      summary: 查询订单
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            example: demo-01
+        - name: detail
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: 订单详情
+  /orders:
+    post:
+      summary: 新增订单
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Order"
+      responses:
+        "201":
+          description: 已创建
+components:
+  schemas:
+    Order:
+      type: object
+      required: [sku, qty]
+      properties:
+        sku:
+          type: string
+          example: A001
+        qty:
+          type: integer
+          minimum: 1

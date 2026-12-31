@@ -7,13 +7,15 @@ import { AnimationPlayer } from './engine/animation';
 import { Pet } from './engine/pet';
 import type { WorkStatus } from './engine/work-status';
 import { useForeground } from './foreground/useForeground';
-import { alertText, evaluateAlert, useAlerts } from './market/alerts';
+import { useAlerts } from './market/alerts';
 import { formatChange, formatPrice } from './market/biquote';
+import { globalLive, stockLive } from './market/quotes';
 import { useMarketCenter } from './market/useMarketCenter';
+import { usePriceAlerts } from './market/usePriceAlerts';
 import { applySettings } from './settings/effective';
 import { useSettings } from './settings/useSettings';
 import { formatStockPercent, formatStockPrice } from './stocks/format';
-import { marketSession, todayInMarket } from './stocks/session';
+
 import { Bubble } from './ui/Bubble';
 import { ContextMenu } from './ui/ContextMenu';
 import { playClickSound } from './ui/click-sound';
@@ -81,7 +83,7 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
   const { api: menuApi, state: menuState } = useMenuApi();
   const todos = useTodos(bridge.isDesktop);
   const environment = useEnvironment(bridge.isDesktop);
-  const marketCenter = useMarketCenter();
+  const marketCenter = useMarketCenter(isPrimary || marketOpen || chatOpen);
   const alerts = useAlerts();
   const { query: envQuery } = environment;
   const { stats: systemStats, error: systemError } = useSystemStats(systemOpen, bridge.isDesktop);
@@ -112,7 +114,7 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
     for (const symbol of marketCenter.globalWatchlist.slice(0, 6)) {
       const quote = marketCenter.globalQuotes[symbol];
       if (quote) {
-        const state = quote.marketState === 'closed' ? '，收盘' : '';
+        const state = globalLive(quote) ? '，实时' : `，非实时 ${quote.timestamp}`;
         parts.push(
           `${symbol} ${formatPrice(quote.mid)}（${formatChange(quote.dayDiffPercent)}${state}）`,
         );
@@ -124,7 +126,7 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
         parts.push(
           `${quote.name || entry.name || entry.code} ${formatStockPrice(quote.price)}（${formatStockPercent(
             quote.changePercent,
-          )}）`,
+          )}，${stockLive(quote) ? '实时' : `非实时 ${quote.date} ${quote.time}`}）`,
         );
       }
     }
@@ -139,6 +141,9 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
   const voice = useVoice(settings, bridge.isDesktop, log);
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
+  useEffect(() => {
+    if (!settings.voice.enabled) voiceRef.current.stop();
+  }, [settings.voice.enabled]);
 
   const speakMutter = useCallback(
     (text: string) => {
@@ -156,61 +161,7 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
     [settings.voice.enabled, settings.voice.speakReminders],
   );
 
-  // 到价提醒：后台行情更新时检查规则；只在实时行情下判断，休市不误报。
-  useEffect(() => {
-    if (alerts.rules.length === 0) return;
-    const triggered = new Set<string>();
-    const reset = new Set<string>();
-    for (const rule of alerts.rules) {
-      if (!rule.enabled) continue;
-      if (rule.source === 'global') {
-        const quote = marketCenter.globalQuotes[rule.symbol];
-        if (quote?.marketState !== 'open' || quote.stale) continue;
-        const met = evaluateAlert(rule, quote.mid, quote.dayDiffPercent);
-        if (met && !rule.triggered) {
-          triggered.add(rule.id);
-          const message = `${rule.name} ${rule.symbol} 现价 ${formatPrice(quote.mid)}（${formatChange(
-            quote.dayDiffPercent,
-          )}），提醒：${alertText(rule)}`;
-          bubbleApi.show(message, 6000);
-          notify('到价提醒', message);
-          speakReminder(message);
-        } else if (!met && rule.triggered) {
-          reset.add(rule.id);
-        }
-        continue;
-      }
-      const quote = marketCenter.stockQuotes[rule.symbol];
-      if (!quote) continue;
-      const session = marketSession(quote.market);
-      const today = todayInMarket(quote.market);
-      if (!session.open || quote.date !== today || quote.price <= 0) continue;
-      const met = evaluateAlert(rule, quote.price, quote.changePercent);
-      if (met && !rule.triggered) {
-        triggered.add(rule.id);
-        const message = `${rule.name} ${rule.symbol} 现价 ${formatStockPrice(
-          quote.price,
-        )}（${formatStockPercent(quote.changePercent)}），提醒：${alertText(rule)}`;
-        bubbleApi.show(message, 6000);
-        notify('到价提醒', message);
-        speakReminder(message);
-      } else if (!met && rule.triggered) {
-        reset.add(rule.id);
-      }
-    }
-    if (triggered.size > 0 || reset.size > 0) {
-      alerts.updateTriggered(triggered, reset);
-    }
-  }, [
-    alerts.rules,
-    alerts.updateTriggered,
-    marketCenter.globalQuotes,
-    marketCenter.stockQuotes,
-    bubbleApi,
-    notify,
-    speakReminder,
-  ]);
-
+  usePriceAlerts(isPrimary, alerts, marketCenter, bubbleApi, notify, speakReminder);
   const foregroundInfo = useForeground({
     enabled: Boolean(config) && bridge.isDesktop && isPrimary && settings.pet.foreground.enabled,
     react: settings.pet.foreground.react,
@@ -230,7 +181,10 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
     const weather = environment.facts?.weather;
     const place = [environment.facts?.region, environment.facts?.city].filter(Boolean).join('');
     const foregroundLine =
-      foregroundInfo?.process && isPrimary
+      settings.chat.shareForeground &&
+      settings.pet.foreground.enabled &&
+      foregroundInfo?.process &&
+      isPrimary
         ? `主人现在的前台应用：${foregroundInfo.process}${
             settings.pet.foreground.shareTitle && foregroundInfo.title
               ? `（${foregroundInfo.title}）`
@@ -238,10 +192,16 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
           }。`
         : '';
     const context = [
-      pending ? `未完成待办：${pending}。` : '现在没有未完成待办。',
-      place ? `城市：${place}。` : '',
-      weather ? `现在外面${weather.summary}，${Math.round(weather.temperatureC)}°C。` : '',
-      marketLine ? `自选行情：${marketLine}。` : '',
+      !settings.chat.shareTodos
+        ? ''
+        : pending
+          ? `未完成待办：${pending}。`
+          : '现在没有未完成待办。',
+      settings.chat.shareWeather && place ? `城市：${place}。` : '',
+      settings.chat.shareWeather && weather
+        ? `现在外面${weather.summary}，${Math.round(weather.temperatureC)}°C。`
+        : '',
+      settings.chat.shareMarket && marketLine ? `自选行情：${marketLine}。` : '',
       foregroundLine,
       `现在是 ${new Date().toLocaleString('zh-CN')}。`,
     ]
@@ -259,8 +219,8 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
     }
   }, [
     config,
-    settings.chat.aiMutter,
-    settings.pet.foreground.shareTitle,
+    settings.chat,
+    settings.pet.foreground,
     todos.items,
     environment.facts,
     foregroundInfo,
@@ -293,13 +253,16 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
     enabled: Boolean(config) && bridge.isDesktop && isPrimary,
     todos: todos.items,
     markReminded: todos.markReminded,
+    failed: todos.failed,
     petRef,
     bubble: bubbleApi,
     panelOpen: overlayOpen,
     menuOpen: menuState.open,
     onLog: log,
     speak: speakReminder,
-    notify,
+    notify: settings.behavior.notifications
+      ? (title, body) => bridge.notify(title, body)
+      : undefined,
   });
 
   useDreamTalk({
@@ -464,10 +427,10 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
   }, []);
 
   const toggleVoice = useCallback(() => {
-    const next = !settings.voice.enabled;
+    const next = !settings.voice.speakChat;
     void settingsStore.save({
       ...settings,
-      voice: { ...settings.voice, enabled: next },
+      voice: { ...settings.voice, speakChat: next },
     });
     if (!next) voiceRef.current.stop();
     log('voice', { on: next });
@@ -486,7 +449,11 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
     const hit = hitRef.current;
     if (!a || !b || !stage || !hit) return;
 
-    const player = new AnimationPlayer(a, b, config.assetPack);
+    const player = new AnimationPlayer(a, b, config.assetPack, [
+      ...config.animations.idle,
+      ...config.animations.clicks,
+      ...config.animations.drag,
+    ]);
     const pet = new Pet({
       config,
       bridge,
@@ -604,7 +571,7 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
     if (!bridge.isDesktop) return;
     let alive = true;
     let unlisten: (() => void) | undefined;
-    void listen<PetCommand>('pet-command', (event) => {
+    void listen<PetCommand & { receiptId?: string }>('pet-command', (event) => {
       const command = event.payload;
       log('pet-command', { window: windowLabel, kind: command.kind, target: command.target });
       if (command.target && command.target !== windowLabel) return;
@@ -621,6 +588,11 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
       } else if (command.kind === 'wake') {
         petRef.current?.wakeExternal();
       }
+      if (command.receiptId)
+        void invoke('pet_receipt', {
+          id: command.receiptId,
+          applied: command.kind === 'say' || !!petRef.current,
+        });
     }).then((stop) => {
       if (alive) unlisten = stop;
       else stop();
@@ -633,6 +605,7 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       if (event.key === 'Escape') {
         if (systemOpen) closeSystem();
         else if (marketOpen) closeMarket();
@@ -880,6 +853,8 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
 
       {config && (
         <DeskPanel
+          key={config.pack}
+          owner={windowLabel}
           open={chatOpen}
           config={config}
           settings={settings}

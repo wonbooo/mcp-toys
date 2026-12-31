@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { alphaStats, runCheck } from './check';
 import { ffmpegPath, ffprobePath } from './ffmpeg';
-import { importSummary, runImport } from './import';
+import { checkImportPaths, importSummary, publishImport, runImport } from './import';
 
 const enabled = [ffmpegPath(), ffprobePath()].every(
   (bin) => spawnSync(bin, ['-version'], { windowsHide: true }).status === 0,
@@ -142,4 +142,32 @@ describe.skipIf(!enabled)('FFmpeg 导入回归', () => {
     ]).toEqual([1280, 720, 6, true, true]);
     expect(checked.union.right - checked.union.left).toBeGreaterThan(470);
   }, 120000);
+});
+
+test('导入源和目标隔离，发布中途遇到占用保留旧文件', () => {
+  const root = mkdtempSync(join(tmpdir(), 'desk-import-'));
+  try {
+    const input = join(root, 'source'),
+      out = join(root, 'out');
+    mkdirSync(input);
+    mkdirSync(out);
+    writeFileSync(join(input, 'a.webm'), 'new');
+    writeFileSync(join(input, 'b.webm'), 'file');
+    writeFileSync(join(out, 'a.webm'), 'old');
+    mkdirSync(join(out, 'b.webm'));
+    expect(() => checkImportPaths(input, input)).toThrow();
+    expect(() => checkImportPaths(input, join(input, 'out'))).toThrow();
+    expect(() => publishImport(input, out, 3)).toThrow();
+    expect(() => publishImport(input, out, 2)).toThrow('目标已存在');
+    expect(() => publishImport(input, out, 2, true)).toThrow('输出文件被占用');
+    expect(readFileSync(join(out, 'a.webm'), 'utf8')).toBe('old');
+    expect(readFileSync(join(input, 'a.webm'), 'utf8')).toBe('new');
+    expect(() => checkImportPaths(join(out, 'b.webm'), out)).toThrow();
+    rmSync(join(out, 'b.webm'), { recursive: true });
+    expect(publishImport(input, out, 2, true)).toEqual(['a.webm', 'b.webm']);
+    expect(readFileSync(join(out, 'a.webm'), 'utf8')).toBe('new');
+    expect(readFileSync(join(out, 'b.webm'), 'utf8')).toBe('file');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

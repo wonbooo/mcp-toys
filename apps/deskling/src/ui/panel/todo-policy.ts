@@ -1,4 +1,4 @@
-import type { Todo } from '../../types';
+import type { ReminderReceipt, Todo } from '../../types';
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -34,22 +34,66 @@ export function reminderIntervalMs(remainingMs: number): number {
   return 5 * MINUTE_MS;
 }
 
-/** 这一条待办下一次该在什么时候提醒（对齐 dsh-pet 的排期规则）。 */
+/** 提前提醒不占用到期提醒的时间。稍后只调整提醒时刻。 */
 export function nextReminderAt(todo: Todo, now: number): number | null {
-  if (todo.done || todo.dueAt === null) return null;
-  const intervalNow = reminderIntervalMs(todo.dueAt - now);
-  if (!Number.isFinite(intervalNow)) return null;
-  if (todo.lastRemindedAt !== null) return todo.lastRemindedAt + intervalNow;
-  const remainingAtCreation = todo.dueAt - todo.createdAt;
-  if (remainingAtCreation > AHEAD_START_MS) return todo.createdAt + intervalNow;
-  const intervalAtCreation = reminderIntervalMs(remainingAtCreation);
-  const step = Math.min(
-    Number.isFinite(intervalAtCreation) ? intervalAtCreation : 0,
-    Math.max(0, remainingAtCreation),
-  );
-  return todo.createdAt + step;
+  const due = todo.dueAt,
+    last = todo.lastRemindedAt;
+  if (todo.done || due === null) return null;
+  if (todo.snoozeUntil && todo.snoozeUntil > (last ?? 0)) return todo.snoozeUntil;
+  if (last === null || last < due) {
+    const ahead = due - (todo.aheadMinutes ?? 0) * MINUTE_MS;
+    if (now < due && ahead >= todo.createdAt && (last ?? 0) < ahead) return ahead;
+    return due;
+  }
+  const repeat = todo.repeatMinutes;
+  if (repeat === 0 || now - due >= OVERDUE_STOP_MS) return null;
+  return last + (repeat ? repeat * MINUTE_MS : reminderIntervalMs(due - now));
+}
+export function recordDelivery(todo: Todo, now: number): Todo {
+  const at = nextReminderAt(todo, now);
+  if (at === null || at > now || todo.dueAt === null) return todo;
+  const version = todo.scheduleVersion ?? 0;
+  const kind: ReminderReceipt['kind'] =
+    todo.snoozeUntil === at
+      ? 'snooze'
+      : at < todo.dueAt
+        ? 'ahead'
+        : at === todo.dueAt
+          ? 'deadline'
+          : 'overdue';
+  if (todo.reminders?.some((r) => r.version === version && r.kind === kind && r.scheduledAt === at))
+    return todo;
+  return {
+    ...todo,
+    lastRemindedAt: now,
+    failedReminderAt: null,
+    snoozeUntil: null,
+    reminders: [
+      ...(todo.reminders ?? []).slice(-31),
+      { version, kind, scheduledAt: at, deliveredAt: now },
+    ],
+  };
 }
 
+export function parseDue(text: string, now = new Date()) {
+  const m = text
+    .trim()
+    .match(
+      /^(?:(今天|明天|后天)(?:上午|早上|下午|晚上)?(\d{1,2})(?:点|:|：)(\d{1,2})?|(\d{1,4})(分钟|小时)后)\s*(.+)$/,
+    );
+  if (!m) return null;
+  const d = new Date(now);
+  if (m[4]) d.setTime(d.getTime() + Number(m[4]) * MINUTE_MS * (m[5] === '小时' ? 60 : 1));
+  else {
+    let h = Number(m[2]);
+    const min = Number(m[3] ?? 0);
+    if (h > 23 || min > 59) return null;
+    if (h < 12 && /下午|晚上/.test(text.slice(0, 5))) h += 12;
+    d.setDate(d.getDate() + (m[1] === '今天' ? 0 : m[1] === '明天' ? 1 : 2));
+    d.setHours(h, min, 0, 0);
+  }
+  return { dueAt: d.getTime(), text: m[6] ?? text };
+}
 export type DueReminder = { todo: Todo; at: number };
 
 /** 从清单里挑一条到点的提醒：一拍最多一条，按提醒时刻、再按到期先后。 */
@@ -82,7 +126,7 @@ export function spanText(ms: number): string {
 
 export function truncateTodoText(text: string, max: number): string {
   const chars = Array.from(text);
-  return chars.length <= max ? text : chars.slice(0, max).join('') + '…';
+  return chars.length <= max ? text : `${chars.slice(0, max).join('')}…`;
 }
 
 /** 一条提醒的气泡文案。 */

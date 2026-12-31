@@ -75,6 +75,12 @@ export type VoiceSettings = {
 };
 
 export type ChatSettings = {
+  shareTodos: boolean;
+  shareWeather: boolean;
+  shareMarket: boolean;
+  shareForeground: boolean;
+  shareHistory: boolean;
+  shareSystem: boolean;
   showUsage: boolean;
   historyImages: boolean;
   maxHistoryImages: number;
@@ -156,6 +162,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
     perSentence: true,
   },
   chat: {
+    shareTodos: false,
+    shareWeather: false,
+    shareMarket: false,
+    shareForeground: false,
+    shareHistory: true,
+    shareSystem: false,
     showUsage: true,
     historyImages: true,
     maxHistoryImages: 4,
@@ -172,7 +184,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     memoryRounds: 10,
     clickSound: true,
     notifications: true,
-    longTermMemory: true,
+    longTermMemory: false,
     sensors: { tiltGravity: false, shakeThrow: false, haptics: false },
   },
   updatedAt: 0,
@@ -289,6 +301,12 @@ export function mergeSettings(raw: unknown): AppSettings {
       perSentence: bool(voiceRaw.perSentence, true),
     },
     chat: {
+      shareTodos: bool(chatRaw.shareTodos, false),
+      shareWeather: bool(chatRaw.shareWeather, false),
+      shareMarket: bool(chatRaw.shareMarket, false),
+      shareForeground: bool(chatRaw.shareForeground, false),
+      shareHistory: bool(chatRaw.shareHistory, true),
+      shareSystem: bool(chatRaw.shareSystem, false),
       showUsage: bool(chatRaw.showUsage, true),
       historyImages: bool(chatRaw.historyImages, true),
       maxHistoryImages: num(chatRaw.maxHistoryImages, 4),
@@ -305,7 +323,7 @@ export function mergeSettings(raw: unknown): AppSettings {
       memoryRounds: num(behaviorRaw.memoryRounds, 10),
       clickSound: bool(behaviorRaw.clickSound, true),
       notifications: bool(behaviorRaw.notifications, true),
-      longTermMemory: bool(behaviorRaw.longTermMemory, true),
+      longTermMemory: bool(behaviorRaw.longTermMemory, false),
       sensors: {
         tiltGravity: bool(sensorsRaw.tiltGravity, false),
         shakeThrow: bool(sensorsRaw.shakeThrow, false),

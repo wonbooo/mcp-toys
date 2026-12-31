@@ -20,7 +20,7 @@ export function AlertView({
   globalWatchlist: string[];
   stockWatchlist: StockEntry[];
 }) {
-  const [source, setSource] = useState<AlertSource>('global');
+  const [preferred, setSource] = useState<AlertSource>('global');
   const [symbol, setSymbol] = useState('');
   const [kind, setKind] = useState<AlertKind>('above');
   const [value, setValue] = useState('');
@@ -34,6 +34,12 @@ export function AlertView({
     symbol: entry.symbol,
     name: entry.name || entry.code,
   }));
+  const source =
+    preferred === 'global' && !globalOptions.length && stockOptions.length
+      ? 'stock'
+      : preferred === 'stock' && !stockOptions.length && globalOptions.length
+        ? 'global'
+        : preferred;
   const options = source === 'global' ? globalOptions : stockOptions;
   const chosen = options.find((item) => item.symbol === symbol) ?? options[0] ?? null;
   const changeUnit = kind === 'changeUp' || kind === 'changeDown';
@@ -48,13 +54,18 @@ export function AlertView({
       setError('填一个大于 0 的数字');
       return;
     }
-    alerts.add({
-      source,
-      symbol: chosen.symbol,
-      name: chosen.name,
-      kind,
-      value: number,
-    });
+    if (
+      !alerts.add({
+        source,
+        symbol: chosen.symbol,
+        name: chosen.name,
+        kind,
+        value: number,
+      })
+    ) {
+      setError('未保存，请检查容量或其他窗口中的更新');
+      return;
+    }
     setValue('');
     setError('');
   };

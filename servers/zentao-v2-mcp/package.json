@@ -8,6 +8,7 @@
     "dev": "bun run src/index.ts"
   },
   "dependencies": {
+    "mcp-toys-operations": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zentao-client": "workspace:*",
     "zod": "^4.6.7"

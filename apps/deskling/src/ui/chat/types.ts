@@ -15,6 +15,8 @@ export type TokenUsage = {
 };
 
 export type ChatMessage = {
+  id: string;
+  receipts?: string[];
   role: 'user' | 'assistant';
   content: string;
   ts: number;
@@ -96,7 +98,7 @@ export function parseMemories(text: string): string[] {
   const values: string[] = [];
   const pattern = /\[记住[:：]([^\]]+)\]/g;
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-    const value = match[1]!.trim();
+    const value = match[1].trim();
     if (value) values.push(value);
   }
   return values;
@@ -105,7 +107,7 @@ export function parseMemories(text: string): string[] {
 export function parseAction(text: string, allowed: string[]): string | null {
   const match = /\[anim:([^\]]+)\]/.exec(text);
   if (!match) return null;
-  const name = match[1]!.trim();
+  const name = match[1].trim();
   return allowed.includes(name) ? name : null;
 }
 
@@ -147,7 +149,7 @@ export function systemPrompt(
     context.push(`待办（未完成）：${pending.map((todo) => todo.text).join('；')}。`);
   }
   if (memes.length > 0) {
-    context.push('可发表情包：\n' + memes.map((meme) => `- ${meme.name}：${meme.desc}`).join('\n'));
+    context.push(`可发表情包：\n${memes.map((meme) => `- ${meme.name}：${meme.desc}`).join('\n')}`);
   }
 
   const place = [environment?.region, environment?.city].filter(Boolean).join('');
@@ -162,7 +164,7 @@ export function systemPrompt(
   return [
     config.ai.persona,
     `现在是 ${now.toLocaleString('zh-CN')}。`,
-    '【当下】' + envLine,
+    environment ? `【当下】${envLine}` : '',
     foregroundLine ? `【前台】${foregroundLine}只作为背景，不要主动打扰主人。` : '',
     marketLine
       ? `【行情】${marketLine}这些是自选的最新报价，主人问起可以直接用；不要主动频繁播报。`
@@ -170,16 +172,16 @@ export function systemPrompt(
     ...context,
     actions.length > 0 ? `可表演的动作：${actions.join('、')}。` : '',
     '主人可能会发图片；能看就结合图片说，不能看就直说。',
-    '你看到的待办、天气和行情是应用提供的当前数据；你不能自己查实时信息或修改待办。',
+    toolsEnabled ? '' : '你不能自己查实时信息或修改待办。',
     toolsEnabled
-      ? '你可以调用应用提供的工具查询时间/天气/行情/系统资源/待办，或在主人明确要求时新增/完成待办、表演动作。工具结果以 JSON 返回；不需要工具就直接回答。'
+      ? '只能使用本次提供的工具。仅在主人明确要求时变更待办或表演动作。工具结果以 JSON 返回；不需要工具就直接回答。'
       : '',
     '回复要短，像宠物说话。想演动作时在回复末尾加 [anim:动作名]，只能从上面的列表里选，不要解释这个标记。',
     memes.length > 0
       ? '想发表情包时在回复末尾加 [图:名称]，只能从上面的表情列表里选，一张回复最多一张，不要解释这个标记。'
       : '',
     longTermMemory
-      ? '如果主人告诉了你值得长期记住的事实（称呼、喜好、住址、重要日期等），在回复末尾加 [记住: 一句话事实]，系统会保存；不要解释这个标记，也不要主动复述记忆。'
+      ? '如果主人告诉了你值得长期记住的事实（称呼、喜好、住址、重要日期等），在回复末尾加 [记住: 一句话事实]，这只是建议，只有用户确认后才会保存；不要解释这个标记，也不要主动复述记忆。'
       : '',
   ]
     .filter(Boolean)

@@ -792,7 +792,7 @@ export class Pet {
     };
     const now = performance.now();
     this.trail.push({ t: now, x: e.screenX, y: e.screenY });
-    while (this.trail.length > 1 && now - this.trail[0]!.t > 200) this.trail.shift();
+    while (this.trail.length > 1 && now - this.trail[0].t > 200) this.trail.shift();
   }
 
   private beginDrag(): void {
@@ -804,7 +804,7 @@ export class Pet {
     this.dragLast = performance.now();
     const pool = this.config.animations.drag;
     if (pool.length > 0) {
-      this.player.play(pool[Math.floor(Math.random() * pool.length)]!, { once: false });
+      this.player.play(pool[Math.floor(Math.random() * pool.length)], { once: false });
     }
     this.log('drag-start', { win: this.winPos });
     this.dragRaf = requestAnimationFrame((t) => this.dragTick(t));
@@ -895,13 +895,13 @@ export class Pet {
     this.clickSound();
     const pool = this.config.animations.clicks;
     if (pool.length > 0) {
-      const name = pool[Math.floor(Math.random() * pool.length)]!;
+      const name = pool[Math.floor(Math.random() * pool.length)];
       this.player.play(name, { once: true, onEnded: () => this.playIdle() });
       this.log('click-anim', { name });
     }
     const lines = this.config.lines.click;
     if (lines.length > 0) {
-      this.bubble.show(lines[Math.floor(Math.random() * lines.length)]!, 2800);
+      this.bubble.show(lines[Math.floor(Math.random() * lines.length)], 2800);
     }
     this.log('tap', {});
   }
@@ -1095,7 +1095,7 @@ export class Pet {
     const poses = sleep.poses && sleep.poses.length > 0 ? sleep.poses : [sleep];
     const pose =
       poseIndex !== undefined && poses[poseIndex]
-        ? poses[poseIndex]!
+        ? poses[poseIndex]
         : (poses[Math.floor(Math.random() * poses.length)] ?? sleep);
     this.sleepPose = pose;
     if (pose.mirror) this.player.setMirror(true);

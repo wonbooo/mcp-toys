@@ -100,7 +100,18 @@
 | `feishu_get_approval_instance`    | 获取实例详情：状态、表单、任务、评论、时间线（应用身份） |
 | `feishu_query_approval_instances` | 按用户/定义/实例/状态/时间查询实例列表，支持续页         |
 
-P0–P3 已完成：常用读写、续页、表格元数据和截断、文档搜索/块编辑/块删除、云空间上传下载和移动删除、评论、审批查询、事件订阅管理。
+### 工作流工具
+
+| 操作                 | 工具                                                                       |
+| -------------------- | -------------------------------------------------------------------------- |
+| 修改任务及成员       | `feishu_update_task`、`feishu_change_task_members`                         |
+| 子任务、批量任务     | `feishu_create_subtask`、`feishu_batch_create_tasks`                       |
+| 日程改期、取消、补邀 | `feishu_update_event`、`feishu_cancel_event`、`feishu_invite_attendees`    |
+| 多维表格批量处理     | `feishu_bitable_batch_records`                                             |
+| 云空间异步查询       | `feishu_drive_task_status`                                                 |
+| 提交导出、查询、下载 | `feishu_export_document`、`feishu_export_status`、`feishu_download_export` |
+
+日程创建后如邀请失败，请拿已有日程 ID 补邀。对异步任务保留服务返回的任务 ID 或导出票据，通过对应查询工具续查。批量创建如部分完成，请先核对已成功项。
 
 > 事件订阅只是打开云文档的订阅开关。stdio MCP server 本身不能接收飞书的事件推送，要真正收到事件，还需要在飞书开发者后台配置请求地址并部署一个 HTTP 服务。
 
@@ -108,17 +119,21 @@ P0–P3 已完成：常用读写、续页、表格元数据和截断、文档搜
 
 ## 配置
 
-| 变量                  | 必填 | 说明                                                  |
-| --------------------- | ---- | ----------------------------------------------------- |
-| `FEISHU_APP_ID`       | 是*  | 自建应用 App ID                                       |
-| `FEISHU_APP_SECRET`   | 是*  | 自建应用 App Secret                                   |
-| `FEISHU_BASE_URL`     | 否   | 默认 `https://open.feishu.cn`                         |
-| `FEISHU_WEB_URL`      | 否   | 租户 Web 地址，用于生成文档链接                       |
-| `FEISHU_USER_TOKEN`   | 否   | 静态 user_access_token；不配则读本地 OAuth token 文件 |
-| `FEISHU_TOKEN_MODE`   | 否   | `auto`（默认）/ `user` / `tenant`                     |
-| `FEISHU_ENABLE_WRITE` | 否   | 设为 `1` / `true` 才允许所有写工具                    |
-| `FEISHU_TIMEOUT_MS`   | 否   | 单次请求超时，默认 `30000`                            |
-| `FEISHU_TOKEN_FILE`   | 否   | OAuth token 文件路径                                  |
+| 变量                        | 必填 | 说明                                                                       |
+| --------------------------- | ---- | -------------------------------------------------------------------------- |
+| `FEISHU_APP_ID`             | 是*  | 自建应用 App ID                                                            |
+| `FEISHU_APP_SECRET`         | 是*  | 自建应用 App Secret                                                        |
+| `FEISHU_BASE_URL`           | 否   | 默认 `https://open.feishu.cn`                                              |
+| `FEISHU_WEB_URL`            | 否   | 租户 Web 地址，用于生成文档链接                                            |
+| `FEISHU_USER_TOKEN`         | 否   | 静态 user_access_token；不配则读本地 OAuth token 文件                      |
+| `FEISHU_TOKEN_MODE`         | 否   | `auto`（默认）/ `user` / `tenant`                                          |
+| `FEISHU_OAUTH_REDIRECT_URI` | 否   | OAuth 回调默认为 `http://localhost:17341/callback`，需要在飞书登记同一 URL |
+| `FEISHU_DOWNLOAD_ROOT`      | 否   | 下载根目录，默认使用工作目录                                               |
+| `FEISHU_DOWNLOAD_MAX_BYTES` | 否   | 每个下载文件的字节上限，默认 104857600                                     |
+| `MCP_RESULT_MODE`           | 否   | 设为 `compact` 可精简列表的文本摘要，程序读取结构化结果                    |
+| `FEISHU_ENABLE_WRITE`       | 否   | 设为 `1` / `true` 才允许所有写工具                                         |
+| `FEISHU_TIMEOUT_MS`         | 否   | 单次请求超时，默认 `30000`                                                 |
+| `FEISHU_TOKEN_FILE`         | 否   | OAuth token 文件路径                                                       |
 
 \* 使用本地 OAuth 登录或 tenant 调用时必须配置。
 
@@ -197,15 +212,17 @@ bunx @modelcontextprotocol/inspector bun run src/index.ts
 
 ## 写操作
 
-所有写工具默认只返回 dry-run 预览，涉及：
+默认只读。远程写入需要设置 `FEISHU_ENABLE_WRITE=1`。下表及上文提到的确认均需要同时携带 `previewId`。
 
-`feishu_send_message`、`feishu_reply_message`、`feishu_create_task`、`feishu_complete_task`、`feishu_create_event`、`feishu_write_sheet`、`feishu_append_doc`、`feishu_create_doc`、`feishu_update_doc_block`、`feishu_delete_doc_block`、`feishu_create_comment`、`feishu_reply_comment`、`feishu_resolve_comment`、`feishu_bitable_create_record`、`feishu_bitable_update_record`、`feishu_create_drive_folder`、`feishu_move_drive_file`、`feishu_delete_drive_file`、`feishu_upload_drive_file`、`feishu_subscribe_drive_events`、`feishu_unsubscribe_drive_events`。
+1. 先用完整业务参数调用，省略 `confirm`。核对预览的身份类型、目标、影响和未验证条件。部分预览会发起只读查询。
+2. 在同一服务实例中，使用相同业务参数追加 `confirm: true` 和返回的 `previewId`。预览最多保存 256 份，有效期 5 分钟，只能使用一次。删除文档块时会重新核对版本和位置。变更后请重新预览。
+3. 写入超时或响应无效时先查看远程结果，避免重复执行。预览 ID 仅绑定本次参数和服务端校验的状态，客户端仍须让操作者审阅。
 
-1. 不传 `confirm`：返回 action、参数预览，不写入。
-2. 传 `confirm: true`：真正执行。
-3. 没有 `FEISHU_ENABLE_WRITE=1`：直接拒绝。
+电子表格区域写入、多维表格单条及批量更新会读取原值。检查预览中的 `before.checked`、`before.overwritten`、`before.changes` 和 `before.truncated`。变更示例最多 100 项。确认时服务会重读，原值或已绑定的版本变化时需要重新预览。写入后再次核对，遇到 `partial` 或 `needsReview` 先查目标。重读和远端写入之间仍可能出现并发修改。
 
-`feishu_download_drive_file` 不修改飞书，但会写本机文件，因此不走 `FEISHU_ENABLE_WRITE`；默认拒绝覆盖已存在文件。
+创建或更新日程时，无偏移的本地时间按指定 IANA 时区解释，默认 `Asia/Shanghai`。夏令时跳跃或重复的本地时间请显式给出偏移。在预览中核对 `times.startUtc` 与 `times.endUtc`。
+
+`feishu_download_drive_file` 和 `feishu_download_export` 写入本机。直连时不依赖远程写入开关。默认禁止覆盖，开启覆盖时需要先预览、再确认。直连新建文件时省略 `confirm` 会立即下载，传 `confirm: false` 可先预览。经过管理中心或导出网关时，新建与覆盖都需要启用写工具并预览确认。请配置专门的 `FEISHU_DOWNLOAD_ROOT`。
 
 ## 已知限制
 
@@ -216,7 +233,7 @@ bunx @modelcontextprotocol/inspector bun run src/index.ts
 - 文档写入只支持 docx；块编辑只能覆盖文本类块的文字，会丢失块内原有富文本样式。块删除一次删一个块，客户端会扫描块列表定位父块和位置（最多约 1 万个块），不能删除文档根块。
 - 评论新建只支持 doc/docx 的全文评论；读取/回复/解决支持 doc/docx/sheet/file/slides。飞书不允许回复全文评论（错误码 1069302），`feishu_reply_comment` 只对局部评论有效。
 - 云文档事件订阅只负责打开/关闭订阅开关；stdio MCP server 收不到事件推送，需要另配 HTTP 回调服务。
-- 云空间上传单文件不超过 20 MB，且只上传到我的空间文件夹；下载只支持普通文件，不支持 docx/sheet/bitable 等在线文档导出。用 user token 时是用户“我的空间”，用 tenant token 时是应用自己的空间。删除文件或文件夹后进入回收站；移动/删除文件夹可能返回异步 task_id。
+- 云空间上传单文件不超过 20 MB，且只上传到我的空间文件夹；普通文件直接下载，在线文档先提交导出并查询结果。用 user token 时是用户“我的空间”，用 tenant token 时是应用自己的空间。删除文件或文件夹后进入回收站；移动/删除文件夹可能返回异步 task_id。
 - 审批工具目前只读（定义、实例列表、实例详情、条件查询），不包含发起、同意、拒绝、转交等写操作；审批接口只支持 tenant token。
 - Markdown 转文档块由飞书完成，复杂块可能转换不完整，图片需要另行上传素材。
 - 电子表格按 range 读写值，不处理单元格样式、批注和公式重算；读取结果默认按 500 行 / 5 万字符截断。飞书写入接口不接受布尔值，客户端会把 `true`/`false` 写成字符串。

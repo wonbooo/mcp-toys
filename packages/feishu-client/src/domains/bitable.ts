@@ -1,7 +1,8 @@
 import { FeishuError } from "../errors.ts";
 import type { FeishuHttpClient } from "../http.ts";
 import { extractQueryParam, extractToken } from "../ids.ts";
-import { asArray, asNumber, asString, isRecord, type Raw } from "../util.ts";
+import { collectPages, recordItem } from "../pager.ts";
+import { asNumber, asString, isRecord, type Raw } from "../util.ts";
 
 export interface BitableTable {
   tableId: string;
@@ -91,69 +92,33 @@ export class BitableApi {
   }> {
     const target = resolveTarget(input);
     const limit = clamp(input.limit ?? 100, 1, 500);
-    const pageSize = Math.min(limit, 500);
-    const maxPages = Math.min(Math.ceil(limit / pageSize) + 1, 20);
     const path = `${recordPath(target)}/search`;
 
-    const items: BitableRecord[] = [];
-    let pageToken: string | undefined = input.pageToken;
-    let nextPageToken: string | undefined;
     let total: number | undefined;
-    let pages = 0;
-    let truncated = false;
-    let hasMore = false;
+    const result = await collectPages<BitableRecord>({
+      limit,
+      pageSize: 500,
+      pageToken: input.pageToken,
+      key: "items",
+      load: async (size, pageToken) => {
+        const data = await this.api.request<Raw>("POST", path, {
+          query: { page_size: size, page_token: pageToken },
+          body: {
+            filter: input.filter,
+            sort: input.sort,
+            field_names: input.fieldNames,
+            view_id: input.viewId,
+            automatic_fields: false,
+          },
+          tokenType: "auto",
+        });
 
-    for (let page = 1; page <= maxPages; page += 1) {
-      const data = await this.api.request<Raw>("POST", path, {
-        query: { page_size: pageSize, page_token: pageToken },
-        body: {
-          filter: input.filter,
-          sort: input.sort,
-          field_names: input.fieldNames,
-          view_id: input.viewId,
-          automatic_fields: false,
-        },
-        tokenType: "auto",
-      });
-
-      pages = page;
-      total = asNumber(data.total) ?? total;
-      const batch = asArray(data.items);
-      let consumedAll = true;
-      for (let index = 0; index < batch.length; index += 1) {
-        const raw = batch[index];
-        if (isRecord(raw)) items.push(normalizeRecord(raw));
-        if (items.length >= limit) {
-          truncated = true;
-          consumedAll = index === batch.length - 1;
-          break;
-        }
-      }
-
-      if (truncated) {
-        hasMore = data.has_more === true;
-        nextPageToken = consumedAll && hasMore ? asString(data.page_token) : undefined;
-        if (!hasMore) truncated = false;
-        break;
-      }
-
-      hasMore = data.has_more === true;
-      const token = asString(data.page_token);
-      if (!hasMore || !token) {
-        nextPageToken = undefined;
-        break;
-      }
-      nextPageToken = token;
-      pageToken = token;
-    }
-
-    if (total !== undefined && items.length >= total) {
-      truncated = false;
-      nextPageToken = undefined;
-    } else if (hasMore) {
-      truncated = true;
-    }
-    return { items, total, truncated, pages, nextPageToken };
+        total = asNumber(data.total) ?? total;
+        return data;
+      },
+      map: (value) => normalizeRecord(recordItem(value)),
+    });
+    return { ...result, total };
   }
 
   async createRecord(input: CreateRecordInput): Promise<BitableRecord> {
@@ -167,6 +132,17 @@ export class BitableApi {
     return normalizeRecord(record);
   }
 
+  async getRecord(input: Omit<UpdateRecordInput, "fields">) {
+    const path = `${recordPath(resolveTarget(input))}/${encodeURIComponent(input.recordId)}`;
+    const data = await this.api.get<Raw>(path, {
+      tokenType: "auto",
+      query: { user_id_type: "open_id" },
+    });
+    const record = isRecord(data.record) ? data.record : data;
+    if (record.record_id !== input.recordId || !isRecord(record.fields))
+      throw new FeishuError("未读取到完整记录，不能确认更新。", { kind: "config" });
+    return { ...normalizeRecord(record), revision: record.revision ?? record.last_modified_time };
+  }
   async updateRecord(input: UpdateRecordInput): Promise<BitableRecord> {
     const target = resolveTarget(input);
     const recordId = input.recordId.trim();

@@ -96,7 +96,7 @@ export function buildImportConfig(input: ImportConfigInput): string {
   const names = (role: ImportRole): string[] =>
     clips.filter((clip) => clip.role === role).map((clip) => clip.name);
   const idle = names('idle');
-  const first = clips[0]!.name;
+  const first = clips[0].name;
   const fallbackIdle = idle.length > 0 ? idle : [first];
   const moves = names('move');
   const categories = names('category');
@@ -105,7 +105,7 @@ export function buildImportConfig(input: ImportConfigInput): string {
     loop: names('sleep_loop')[0],
     end: names('sleep_end')[0],
   };
-  const work = WORK_ROLES.map((role) => names(role)[0] ?? fallbackIdle[0]!);
+  const work = WORK_ROLES.map((role) => names(role)[0] ?? fallbackIdle[0]);
   const hasWork = WORK_ROLES.some((role) => names(role).length > 0);
 
   const config: Record<string, unknown> = {

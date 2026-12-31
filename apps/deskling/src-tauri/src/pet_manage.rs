@@ -43,6 +43,9 @@ fn public_pack_dir(pack: &str) -> Option<PathBuf> {
 }
 
 fn is_builtin(pack: &str) -> bool {
+    if pack == "lulu" {
+        return true;
+    }
     public_pack_dir(pack)
         .map(|dir| dir.join("pet.jsonc").is_file())
         .unwrap_or(false)
@@ -92,6 +95,14 @@ impl PackStorage {
 fn storage_for(app: &AppHandle, pack: &str) -> Result<PackStorage, String> {
     if !valid_id(pack) {
         return Err("宠物包 id 不合法".to_string());
+    }
+    if pack == "lulu" && is_imported(app, pack) {
+        let overlay = overlay_root(app, pack)?;
+        return Ok(PackStorage::Builtin {
+            config: overlay.join("pet.jsonc"),
+            anim: overlay.join("anim"),
+            base_anim: pets_root(app)?.join(pack).join("anim"),
+        });
     }
     if is_imported(app, pack) {
         let pack_dir = pets_root(app)?.join(pack);

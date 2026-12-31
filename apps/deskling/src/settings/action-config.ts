@@ -4,7 +4,7 @@
  * @module settings/action-config
  */
 
-import type { PetConfig } from '../config';
+import { applyOutfit, type PetConfig } from '../config';
 
 export type ActionTarget =
   | 'idle'
@@ -31,6 +31,10 @@ function cloneConfig(config: PetConfig): PetConfig {
 /** 收集配置里所有被引用的动画名（含工作状态占位）。 */
 export function referencedActions(config: PetConfig): Set<string> {
   const names = new Set<string>();
+  for (const id of Object.keys(config.outfits ?? {})) {
+    const outfit = applyOutfit(config, id);
+    for (const name of referencedActions({ ...outfit, outfits: {} })) names.add(name);
+  }
   const animations = config.animations;
   for (const name of [
     ...animations.idle,
@@ -126,8 +130,8 @@ export function removeAction(config: PetConfig, name: string): RemoveActionResul
     );
     if (broken || posesBroken) delete animations.sleep;
   }
-  delete next.animations.labels[name];
   const referenced = referencedActions(next);
+  if (!referenced.has(name)) delete next.animations.labels[name];
   return {
     config: next,
     removed: !referenced.has(name),

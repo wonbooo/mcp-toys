@@ -2,6 +2,7 @@
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -10,10 +11,10 @@ import {
   rmSync,
   statSync,
 } from 'node:fs';
-import { basename, extname, join } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { alphaStats, requireQuality } from './check';
 import { chromaOne } from './chroma';
-import { CANVAS_H, CANVAS_W, CRF, PLAY_H, PLAY_W } from './config';
+import { CANVAS_H, CANVAS_W, CRF, PACK_PATTERN, PLAY_H, PLAY_W, WORK_ROOT } from './config';
 import { fitVideo } from './normalize';
 
 export const IMPORT_MODES = ['auto', 'hd', 'compact'] as const;
@@ -34,6 +35,74 @@ export function listImportVideos(input: string): string[] {
     .filter((entry) => entry.isFile() && VIDEO_EXTENSIONS.has(extname(entry.name).toLowerCase()))
     .map((entry) => join(input, entry.name))
     .sort();
+}
+
+function absolute(path: string): string {
+  const full = resolve(path);
+  if (existsSync(full)) return realpathSync(full);
+  if (full === dirname(full)) throw new Error('无效的路径');
+  return join(absolute(dirname(full)), basename(full));
+}
+export function checkImportPaths(input: string, output: string) {
+  const paths = [absolute(input), absolute(output)];
+  const contains = (parent: string, child: string) => {
+    const rel = relative(parent, child);
+    return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`);
+  };
+  if (
+    contains(paths[0], paths[1]) ||
+    contains(paths[1], paths[0]) ||
+    contains(paths[1], absolute(WORK_ROOT)) ||
+    contains(paths[0], absolute(WORK_ROOT))
+  )
+    throw new Error('输入、输出目录不能相互包含或覆盖工作区');
+  if (
+    existsSync(output) &&
+    (!lstatSync(output).isDirectory() || lstatSync(output).isSymbolicLink())
+  )
+    throw new Error('输出必须是普通目录');
+}
+
+/** 只接收同卷暂存目录中的成品。切换失败时恢复已有文件，回滚中断时保留备份。 */
+export function publishImport(source: string, output: string, expected: number, force = false) {
+  const files = readdirSync(source, { withFileTypes: true })
+    .filter((f) => f.isFile() && f.name.toLowerCase().endsWith('.webm'))
+    .map((f) => f.name)
+    .sort();
+  if (files.length !== expected || !files.length) throw new Error('导入产物不完整，已保留原有素材');
+  mkdirSync(output, { recursive: true });
+  const stage = mkdtempSync(join(output, '.import-backup-'));
+  let cleanup = true;
+  const installed: string[] = [];
+  const previous: string[] = [];
+  try {
+    for (const file of files) {
+      const src = join(source, file);
+      if (!statSync(src).size) throw new Error(`存在空文件 ${file}`);
+    }
+    for (const file of files) {
+      const target = join(output, file);
+      const previousTarget = lstatSync(target, { throwIfNoEntry: false });
+      if (previousTarget) {
+        if (!force) throw new Error(`目标已存在 ${file}`);
+        if (!previousTarget.isFile()) throw new Error(`输出文件被占用 ${file}`);
+        renameSync(target, join(stage, `${file}.bak`));
+        previous.push(file);
+      }
+      renameSync(join(source, file), target);
+      installed.push(file);
+    }
+    return files;
+  } catch (e) {
+    cleanup = false;
+    for (const file of installed.reverse()) renameSync(join(output, file), join(source, file));
+    for (const file of previous.reverse())
+      renameSync(join(stage, `${file}.bak`), join(output, file));
+    cleanup = true;
+    throw e;
+  } finally {
+    if (cleanup) rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 async function prepare(
@@ -81,6 +150,8 @@ async function prepare(
 }
 
 export async function runImport(options: ImportOptions): Promise<string[]> {
+  if (!PACK_PATTERN.test(options.pack)) throw new Error('无效的宠物包 ID');
+  checkImportPaths(options.input, options.output);
   const mode = options.mode ?? 'auto';
   if (!IMPORT_MODES.includes(mode)) throw new Error('导入模式无效');
   const videos = listImportVideos(options.input);
@@ -89,8 +160,6 @@ export async function runImport(options: ImportOptions): Promise<string[]> {
   if (new Set(names.map((name) => name.toLowerCase())).size !== names.length)
     throw new Error('文件名重复（去掉扩展名后相同）');
   mkdirSync(options.output, { recursive: true });
-  if (realpathSync(options.input) === realpathSync(options.output))
-    throw new Error('输入和输出必须使用不同目录');
   if (!options.force) {
     for (const name of names)
       if (existsSync(join(options.output, name))) throw new Error(`目标已存在 ${name}`);
@@ -109,7 +178,7 @@ export async function runImport(options: ImportOptions): Promise<string[]> {
         throw new Error(`${file} 导入失败 ${(error as Error).message}`);
       }
     }
-    for (const name of names) renameSync(join(ready, name), join(options.output, name));
+    publishImport(ready, options.output, names.length, options.force);
     console.log(`import: 完成 ${names.length} 个播放资源`);
     return names;
   } finally {

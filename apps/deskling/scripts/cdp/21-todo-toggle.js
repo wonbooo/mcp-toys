@@ -4,7 +4,7 @@
   toggles[0].click();
   await new Promise((resolve) => setTimeout(resolve, 350));
   return JSON.stringify({
-    list: document.getElementById('todo-list').innerText,
-    panelText: document.getElementById('chat').innerText.slice(0, 500),
+    list: document.getElementById('todo-list').textContent,
+    panelText: document.getElementById('chat').textContent.slice(0, 500),
   });
 })();

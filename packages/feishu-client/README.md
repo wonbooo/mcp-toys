@@ -23,7 +23,7 @@
 | `FEISHU_TOKEN_MODE`         | 否   | `auto`（默认）/ `user` / `tenant`                                         |
 | `FEISHU_TIMEOUT_MS`         | 否   | 单次请求超时，默认 `30000`                                                |
 | `FEISHU_TOKEN_FILE`         | 否   | user token 存储路径；默认 `~/.config/mcp-toys/feishu/<app_id>.json`       |
-| `FEISHU_OAUTH_REDIRECT_URI` | 否   | OAuth 回调，默认 `http://localhost:3001/callback`                         |
+| `FEISHU_OAUTH_REDIRECT_URI` | 否   | OAuth 回调，默认 `http://localhost:17341/callback`                        |
 | `FEISHU_OAUTH_SCOPE`        | 否   | 授权 scope；默认使用应用已开通的全部权限                                  |
 | `FEISHU_OAUTH_TOKEN_URL`    | 否   | 默认 `<baseUrl>/open-apis/authen/v2/oauth/token`                          |
 | `FEISHU_AUTH_URL`           | 否   | 默认 `https://accounts.feishu.cn/open-apis/authen/v1/authorize`           |
@@ -32,7 +32,7 @@
 
 ## 登录
 
-先在飞书开发者后台的「安全设置 - 重定向 URL」里登记回调地址（默认 `http://localhost:3001/callback`），并给应用开通 `offline_access` 以及业务权限。运行前确保当前 shell 已设置 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`。
+先在飞书开发者后台的「安全设置 - 重定向 URL」里登记回调地址（默认 `http://localhost:17341/callback`），并给应用开通 `offline_access` 以及业务权限。运行前确保当前 shell 已设置 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`。
 
 ```powershell
 cd packages/feishu-client

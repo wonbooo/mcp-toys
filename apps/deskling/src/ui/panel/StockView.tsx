@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { readGroup, writeGroup } from '../../market/groups';
+import { stockLive } from '../../market/quotes';
 import { fetchAktools, readAktoolsUrl } from '../../stocks/aktools';
 import { formatAmount, formatStockPercent, formatStockPrice, stockTone } from '../../stocks/format';
 import { entryFromInput, type StockEntry } from '../../stocks/model';
@@ -194,13 +195,29 @@ export function StockView({ active }: { active: boolean }) {
     update(watchlist.filter((entry) => entry.symbol !== symbol));
   };
 
+  const request = useRef<AbortController | null>(null);
+  function closeInfo() {
+    request.current?.abort();
+    request.current = null;
+    setInfoOpen(false);
+    setInfoLoading(false);
+  }
+  useEffect(() => {
+    if (!selected) setInfoOpen(false);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [selected]);
   const openInfo = async (entry: StockEntry | null): Promise<void> => {
     if (!entry) return;
+    request.current?.abort();
     setInfoOpen(true);
     setInfoLoading(true);
     setInfoError('');
     setInfoRows([]);
     const controller = new AbortController();
+    request.current = controller;
     const timer = window.setTimeout(() => controller.abort(), 7000);
     try {
       const base = readAktoolsUrl();
@@ -219,14 +236,15 @@ export function StockView({ active }: { active: boolean }) {
             ? news.reason
             : new Error('返回里没有可读字段');
       }
-      setInfoRows(rows);
+      if (request.current === controller) setInfoRows(rows);
     } catch (reason) {
+      if (request.current !== controller) return;
       setInfoError(
         `AKTools 读取失败：${reason instanceof Error ? reason.message : String(reason)}。请在 设置 → 行情 里填地址，并先运行 aktools。`,
       );
     } finally {
       window.clearTimeout(timer);
-      setInfoLoading(false);
+      if (request.current === controller) setInfoLoading(false);
     }
   };
 
@@ -306,8 +324,16 @@ export function StockView({ active }: { active: boolean }) {
                 const marketClosed = !session.open || holiday;
                 const marketLabel = holiday ? '休市' : session.label;
                 const stopped = Boolean(quote && (quote.date !== today || quote.price <= 0));
-                const badge = marketClosed ? marketLabel : stopped ? '停牌' : '';
-                const live = !marketClosed && !stopped;
+                const live = !!quote && !marketClosed && stockLive(quote);
+                const badge = marketClosed
+                  ? marketLabel
+                  : stopped
+                    ? '暂停报价'
+                    : !quote
+                      ? '无报价'
+                      : !live
+                        ? '延迟'
+                        : '';
                 const toneKey = live && quote ? stockTone(quote.changePercent) : 'flat';
                 const tone = TONE_CLASS[toneKey];
                 const arrow = toneKey === 'up' ? '▲ ' : toneKey === 'down' ? '▼ ' : '';
@@ -349,7 +375,10 @@ export function StockView({ active }: { active: boolean }) {
                       className="flex min-w-0 flex-1 items-start gap-2 text-left"
                       title="查看 K 线"
                       aria-expanded={selected === entry.symbol}
-                      onClick={() => setSelected(selected === entry.symbol ? '' : entry.symbol)}
+                      onClick={() => {
+                        closeInfo();
+                        setSelected(selected === entry.symbol ? '' : entry.symbol);
+                      }}
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
@@ -609,7 +638,7 @@ export function StockView({ active }: { active: boolean }) {
               type="button"
               title="关闭资料"
               className="rounded-md px-2 py-0.5 text-[17px] leading-none text-[rgba(43,43,43,0.45)] hover:bg-black/[0.06] hover:text-[#2b2b2b]"
-              onClick={() => setInfoOpen(false)}
+              onClick={closeInfo}
             >
               ✕
             </button>

@@ -1,6 +1,28 @@
 /** 应用级共享类型：待办、环境（城市 + 天气），以及面板/聊天共用的 store 形状。 */
 
-export type Todo = {
+export type TodoMeta = {
+  category?: string;
+  priority?: number;
+  subtasks?: Array<{ text: string; done: boolean }>;
+  source?: { kind: 'manual' | 'mail' | 'feishu' | 'zentao'; id: string; status?: string } | null;
+};
+export type Schedule = {
+  meta?: TodoMeta;
+  aheadMinutes?: number | null;
+  repeatMinutes?: number | null;
+  snoozeUntil?: number | null;
+  recurrence?: 'daily' | 'weekly' | 'monthly' | null;
+};
+export type ReminderReceipt = {
+  version: number;
+  kind: 'ahead' | 'deadline' | 'snooze' | 'overdue';
+  scheduledAt: number;
+  deliveredAt: number;
+};
+export type Todo = Schedule & {
+  failedReminderAt?: number | null;
+  scheduleVersion?: number;
+  reminders?: ReminderReceipt[];
   id: string;
   text: string;
   /** 到期时刻（epoch ms）；null = 无期限、永不提醒。 */
@@ -84,16 +106,18 @@ export type TodoStore = {
   items: Todo[];
   pending: number;
   error: string;
-  add: (text: string, dueAt: number | null) => void;
-  update: (id: string, patch: { text?: string; dueAt?: number | null }) => void;
+  add: (text: string, dueAt: number | null, schedule?: Schedule) => boolean;
+  update: (id: string, patch: Schedule & { text?: string; dueAt?: number | null }) => void;
   toggle: (id: string) => void;
   remove: (id: string) => void;
   clearDone: () => void;
+  bulk: (ids: string[], action: 'finish' | 'remove' | 'reopen') => void;
+  failed: (ids: string[], at: number) => void;
   /** 拖动排序：传入当前展示顺序的待办 id（只处理未完成项）。 */
   reorder: (ids: string[]) => void;
   /** 清掉手动排序，回到按到期时间。 */
   clearManualOrder: () => void;
-  markReminded: (id: string, at: number) => void;
+  markReminded: (id: string | string[], at: number) => void;
   /** 重新从磁盘读取（AI 工具改了待办后调用）。 */
   refresh: () => Promise<void>;
 };

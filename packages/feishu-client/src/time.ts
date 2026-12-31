@@ -4,7 +4,7 @@ import { FeishuError } from "./errors.ts";
  * 接受 ISO 时间、epoch 秒或 epoch 毫秒，统一返回毫秒。
  * 数字/纯数字字符串按位数判断：10 位及以下视为秒，否则视为毫秒。
  */
-export function parseInstant(value: string | number): number {
+export function parseInstant(value: string | number, timezone?: string): number {
   if (typeof value === "number") {
     if (!Number.isFinite(value)) {
       throw new FeishuError(`时间不是有效数字：${value}`, { kind: "config" });
@@ -20,23 +20,35 @@ export function parseInstant(value: string | number): number {
     return normalizeNumeric(Number.parseInt(trimmed, 10));
   }
 
-  const parsed = Date.parse(trimmed);
-  if (Number.isNaN(parsed)) {
-    throw new FeishuError(`无法解析时间：${value}。请传 ISO 时间或 epoch。`, {
-      kind: "config",
-    });
-  }
-  return parsed;
+  try {
+    if (!timezone) {
+      const parsed = Date.parse(trimmed);
+      if (Number.isFinite(parsed)) return parsed;
+    } else {
+      const iso = trimmed.replace(" ", "T");
+      if (/(?:Z|[+-]\d\d:?\d\d)$/i.test(iso)) return Temporal.Instant.from(iso).epochMilliseconds;
+      return Temporal.PlainDateTime.from(iso).toZonedDateTime(timezone, {
+        disambiguation: "reject",
+      }).epochMilliseconds;
+    }
+  } catch {}
+  throw new FeishuError("时间或时区无效，夏令时跳变或重复的时刻请提供明确偏移。", {
+    kind: "config",
+  });
 }
 
-export function toEpochSeconds(value: string | number | undefined, fallback?: number): number {
+export function toEpochSeconds(
+  value: string | number | undefined,
+  fallback?: number,
+  timezone?: string,
+): number {
   if (value === undefined) {
     if (fallback === undefined) {
       throw new FeishuError("缺少时间。", { kind: "config" });
     }
     return fallback;
   }
-  return Math.floor(parseInstant(value) / 1000);
+  return Math.floor(parseInstant(value, timezone) / 1000);
 }
 
 export function toEpochMillis(value: string | number | undefined, fallback?: number): number {

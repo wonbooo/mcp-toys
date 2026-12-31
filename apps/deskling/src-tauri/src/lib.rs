@@ -20,6 +20,7 @@ use tauri::{
 
 mod ai;
 mod api;
+mod backup;
 mod bootstrap;
 mod environment;
 mod foreground;
@@ -64,7 +65,7 @@ struct WindowRuntime {
     view_dpr: Mutex<f64>,
     ignoring: AtomicBool,
     /// 当前窗口 AI 流式请求的取消标志。
-    ai_cancel: Arc<AtomicBool>,
+    ai_cancel: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl Default for WindowRuntime {
@@ -73,7 +74,7 @@ impl Default for WindowRuntime {
             rects: Mutex::new(Vec::new()),
             view_dpr: Mutex::new(1.0),
             ignoring: AtomicBool::new(false),
-            ai_cancel: Arc::new(AtomicBool::new(false)),
+            ai_cancel: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -84,7 +85,7 @@ struct AppState {
     /// 当前启用的宠物窗口数（1–3），托盘显示/隐藏据此决定。
     active_pets: Mutex<usize>,
     /// 多宠物可能同时发请求；串行化 AI 对话，避免聊天历史互相覆盖。
-    chat_lock: tokio::sync::Mutex<()>,
+    chat_lock: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl AppState {
@@ -108,346 +109,19 @@ impl Default for AppState {
             windows: Mutex::new(HashMap::new()),
             running: AtomicBool::new(true),
             active_pets: Mutex::new(1),
-            chat_lock: tokio::sync::Mutex::new(()),
+            chat_lock: Mutex::new(HashMap::new()),
         }
     }
 }
 
-#[derive(Serialize)]
-struct MonitorInfo {
-    name: String,
-    x: i32,
-    y: i32,
-    w: u32,
-    h: u32,
-    work_x: i32,
-    work_y: i32,
-    work_w: u32,
-    work_h: u32,
-    scale: f64,
-    primary: bool,
-}
-
-#[derive(Serialize)]
-struct DesktopGeometry {
-    monitors: Vec<MonitorInfo>,
-    work_x: i32,
-    work_y: i32,
-    work_w: u32,
-    work_h: u32,
-    scale: f64,
-    view_dpr: f64,
-    cursor_x: i32,
-    cursor_y: i32,
-    win_x: i32,
-    win_y: i32,
-    win_w: u32,
-    win_h: u32,
-}
-
-#[tauri::command]
-fn set_interactive_rects(window: WebviewWindow, state: State<'_, AppState>, rects: Vec<RectCss>) {
-    let runtime = state.runtime(window.label());
-    if let Ok(mut guard) = runtime.rects.lock() {
-        *guard = rects;
-    };
-}
-
-#[tauri::command]
-fn set_view_metrics(window: WebviewWindow, state: State<'_, AppState>, dpr: f64) {
-    if dpr.is_finite() && dpr > 0.1 && dpr < 8.0 {
-        let runtime = state.runtime(window.label());
-        if let Ok(mut guard) = runtime.view_dpr.lock() {
-            *guard = dpr;
-        };
-    };
-}
-
-/// 窗口左上角（CSS 屏幕坐标）。拖拽和抛掷都按 CSS 坐标算，跨 DPI 不用改逻辑。
-#[tauri::command]
-fn get_window_position_css(
-    window: WebviewWindow,
-    state: State<'_, AppState>,
-) -> Result<(f64, f64), String> {
-    let runtime = state.runtime(window.label());
-    let dpr = runtime.view_dpr.lock().map(|g| *g).unwrap_or(1.0);
-    let p = window.inner_position().map_err(|e| e.to_string())?;
-    Ok((p.x as f64 / dpr, p.y as f64 / dpr))
-}
-
-#[tauri::command]
-fn move_window_css(
-    window: WebviewWindow,
-    state: State<'_, AppState>,
-    x: f64,
-    y: f64,
-) -> Result<(), String> {
-    let runtime = state.runtime(window.label());
-    let dpr = runtime.view_dpr.lock().map(|g| *g).unwrap_or(1.0);
-    window
-        .set_position(PhysicalPosition::new(
-            (x * dpr).round() as i32,
-            (y * dpr).round() as i32,
-        ))
-        .map_err(|e| e.to_string())
-}
-
-/// 逻辑尺寸：DPI 变化时重设一次，窗口物理尺寸会跟着缩放，CSS 视口保持不变。
-#[tauri::command]
-fn set_window_size_css(window: WebviewWindow, w: f64, h: f64) -> Result<(), String> {
-    window
-        .set_size(LogicalSize::new(w, h))
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn get_desktop_geometry(
-    window: WebviewWindow,
-    state: State<'_, AppState>,
-) -> Result<DesktopGeometry, String> {
-    let monitors = window.available_monitors().map_err(|e| e.to_string())?;
-    let primary = window.primary_monitor().ok().flatten();
-    let current = window
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| primary.clone());
-
-    let mut list = Vec::with_capacity(monitors.len());
-    for m in monitors {
-        let p = m.position();
-        let s = m.size();
-        let wa = m.work_area();
-        let is_primary = primary
-            .as_ref()
-            .map(|pm| pm.position() == p && pm.size() == s)
-            .unwrap_or(false);
-        list.push(MonitorInfo {
-            name: m.name().cloned().unwrap_or_default(),
-            x: p.x,
-            y: p.y,
-            w: s.width,
-            h: s.height,
-            work_x: wa.position.x,
-            work_y: wa.position.y,
-            work_w: wa.size.width,
-            work_h: wa.size.height,
-            scale: m.scale_factor(),
-            primary: is_primary,
-        });
-    }
-
-    let (work_x, work_y, work_w, work_h, scale) = match current {
-        Some(m) => {
-            let wa = m.work_area();
-            (
-                wa.position.x,
-                wa.position.y,
-                wa.size.width,
-                wa.size.height,
-                m.scale_factor(),
-            )
-        }
-        None => (0, 0, 0, 0, 1.0),
-    };
-
-    let runtime = state.runtime(window.label());
-    let dpr = runtime.view_dpr.lock().map(|g| *g).unwrap_or(1.0);
-    let win_pos = window.inner_position().map_err(|e| e.to_string())?;
-    let win_size = window.inner_size().map_err(|e| e.to_string())?;
-    let cursor = window
-        .cursor_position()
-        .unwrap_or(PhysicalPosition::new(0.0, 0.0));
-
-    Ok(DesktopGeometry {
-        monitors: list,
-        work_x,
-        work_y,
-        work_w,
-        work_h,
-        scale,
-        view_dpr: dpr,
-        cursor_x: cursor.x.round() as i32,
-        cursor_y: cursor.y.round() as i32,
-        win_x: win_pos.x,
-        win_y: win_pos.y,
-        win_w: win_size.width,
-        win_h: win_size.height,
-    })
-}
-
+mod geometry;
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
-// ---------- AI chat ----------
-
-#[tauri::command]
-fn ai_get_settings(app: AppHandle) -> AiSettings {
-    ai::load_settings(&app)
-}
-
-#[tauri::command]
-fn ai_set_settings(app: AppHandle, settings: AiSettings) -> Result<(), String> {
-    ai::save_settings(&app, &settings)
-}
-
-#[tauri::command]
-fn ai_has_key(app: AppHandle, fla: State<'_, FreellmapiState>) -> bool {
-    let settings = ai::load_settings(&app);
-    if ai::is_freellmapi_base(&settings.base_url) {
-        // 内置路由的 Key 由 sidecar 管理，凭据管理器里的旧 Key 不算数。
-        return fla.key().is_some();
-    }
-    ai::has_api_key()
-}
-
-#[tauri::command]
-fn ai_set_key(key: String) -> Result<(), String> {
-    ai::set_api_key(&key)
-}
-
-fn history_pack(pack: Option<String>) -> String {
-    pack.unwrap_or_else(|| "lulu".to_string())
-}
-
-#[tauri::command]
-fn ai_history(app: AppHandle, pack: Option<String>) -> Vec<ChatMessage> {
-    ai::load_history(&app, &history_pack(pack))
-}
-
-#[tauri::command]
-fn ai_history_delete(
-    app: AppHandle,
-    index: usize,
-    pack: Option<String>,
-) -> Result<Vec<ChatMessage>, String> {
-    let pack = history_pack(pack);
-    let mut history = ai::load_history(&app, &pack);
-    if index >= history.len() {
-        return Err("消息不存在".into());
-    }
-    history.remove(index);
-    ai::save_history_public(&app, &pack, &history)?;
-    ai::prune_images_public(&app);
-    Ok(history)
-}
-
-/// 删除一条消息所在的整轮（用户 + 紧随其后的助手回复）。
-#[tauri::command]
-fn ai_history_clear_round(
-    app: AppHandle,
-    index: usize,
-    pack: Option<String>,
-) -> Result<Vec<ChatMessage>, String> {
-    let pack = history_pack(pack);
-    let mut history = ai::load_history(&app, &pack);
-    if index >= history.len() {
-        return Err("消息不存在".into());
-    }
-    let mut start = index;
-    while start > 0 && history[start].role != "user" {
-        start -= 1;
-    }
-    if history[start].role != "user" {
-        history.remove(index);
-    } else {
-        let end = if start + 1 < history.len() && history[start + 1].role == "assistant" {
-            start + 2
-        } else {
-            start + 1
-        };
-        history.drain(start..end);
-    }
-    ai::save_history_public(&app, &pack, &history)?;
-    ai::prune_images_public(&app);
-    Ok(history)
-}
-
-#[tauri::command]
-fn ai_clear_history(app: AppHandle, pack: Option<String>) -> Result<(), String> {
-    match pack {
-        Some(pack) => ai::clear_history(&app, &pack),
-        None => ai::clear_all_histories(&app),
-    }
-}
-
-#[tauri::command]
-fn ai_cancel(window: WebviewWindow, state: State<'_, AppState>) {
-    state
-        .runtime(window.label())
-        .ai_cancel
-        .store(true, Ordering::Relaxed);
-}
-
-#[tauri::command]
-async fn ai_test(app: AppHandle, fla: State<'_, FreellmapiState>) -> Result<String, String> {
-    let key = fla.key();
-    drop(fla);
-    ai::test(&app, key).await
-}
-
-#[tauri::command]
-async fn ai_mutter(
-    app: AppHandle,
-    fla: State<'_, FreellmapiState>,
-    system: String,
-    context: String,
-) -> Result<String, String> {
-    let key = fla.key();
-    drop(fla);
-    ai::mutter(&app, system, context, key).await
-}
-
-#[tauri::command]
-async fn ai_models(app: AppHandle, fla: State<'_, FreellmapiState>) -> Result<Vec<String>, String> {
-    let key = fla.key();
-    drop(fla);
-    ai::list_models(&app, key).await
-}
-
-#[tauri::command]
-fn ai_image(app: AppHandle, name: String) -> Result<String, String> {
-    ai::read_image(&app, &name)
-}
-
-#[tauri::command]
-async fn ai_chat(
-    window: WebviewWindow,
-    app: AppHandle,
-    state: State<'_, AppState>,
-    fla: State<'_, FreellmapiState>,
-    on_event: Channel<AiEvent>,
-    pack: String,
-    message: String,
-    system: String,
-    memory_rounds: usize,
-    images: Vec<String>,
-    history_images: bool,
-    max_history_images: usize,
-    tools_enabled: bool,
-) -> Result<ChatResult, String> {
-    let embedded_key = fla.key();
-    drop(fla);
-    let _guard = state.chat_lock.lock().await;
-    ai::chat(
-        &app,
-        &pack,
-        on_event,
-        message,
-        system,
-        memory_rounds,
-        images,
-        history_images,
-        max_history_images,
-        tools_enabled,
-        embedded_key,
-        state.runtime(window.label()).ai_cancel.clone(),
-    )
-    .await
-}
-
+mod chat_commands;
+use chat_commands::{invalidate_history, retained_images};
 #[tauri::command]
 fn hide_window(window: WebviewWindow) {
     let _ = window.hide();
@@ -513,6 +187,30 @@ fn open_settings(app: AppHandle) -> Result<(), String> {
 }
 
 /// 完整聊天记录窗口，同样是预创建的隐藏窗口。
+#[tauri::command]
+async fn open_chat_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    pack: String,
+) -> Result<(), String> {
+    if !matches!(window.label(), "pet" | "pet-2" | "pet-3") || !pet_import::valid_id(&pack) {
+        return Err("无效的会话".into());
+    }
+    let label = format!("chat-{}-{pack}", window.label());
+    if let Some(existing) = app.get_webview_window(&label) {
+        existing.show().map_err(|e| e.to_string())?;
+        existing.set_focus().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let url = format!("index.html?view=chat&owner={}&pack={pack}", window.label());
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(url.into()))
+        .title("Deskling 对话")
+        .inner_size(720., 760.)
+        .min_inner_size(480., 420.)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
 #[tauri::command]
 fn open_history(
     app: AppHandle,
@@ -672,6 +370,11 @@ fn spawn_pointer_loop(window: WebviewWindow, app: AppHandle) {
             if !state.running.load(Ordering::Relaxed) {
                 break;
             }
+            if !window.is_visible().unwrap_or(false) {
+                last_inside = None;
+                std::thread::sleep(Duration::from_millis(350));
+                continue;
+            }
             let runtime = state.runtime(&label);
             let dpr = runtime.view_dpr.lock().map(|g| *g).unwrap_or(1.0);
             let origin = window
@@ -741,14 +444,28 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "显示 Deskling", true, None::<&str>)?;
     let hide = MenuItem::with_id(app, "hide", "隐藏", true, None::<&str>)?;
     let setup = MenuItem::with_id(app, "setup", "准备素材 / 运行环境", true, None::<&str>)?;
+    let mute = MenuItem::with_id(
+        app,
+        "mute",
+        "切换全局语音（回复、提醒、碎碎念）",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &hide, &setup, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &hide, &mute, &setup, &quit])?;
     let mut builder = TrayIconBuilder::with_id("main")
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "mute" => {
+                let mut value = settings::load(app).settings;
+                value.voice.enabled = !value.voice.enabled;
+                if let Err(e) = settings::settings_save(app.clone(), value) {
+                    eprintln!("切换语音失败 {e}")
+                }
+            }
             "show" => {
-                if !bootstrap::pet_ready(app) {
+                if !bootstrap::status(app).pet_ready {
                     let _ = bootstrap::open_setup(app);
                     return;
                 }
@@ -806,46 +523,51 @@ pub fn run() {
             _ => tauri::webview::PermissionResponse::Default,
         })
         .invoke_handler(tauri::generate_handler![
-            set_interactive_rects,
-            set_view_metrics,
-            get_window_position_css,
-            move_window_css,
-            set_window_size_css,
-            get_desktop_geometry,
+            geometry::set_interactive_rects,
+            geometry::set_view_metrics,
+            geometry::get_window_position_css,
+            geometry::move_window_css,
+            geometry::set_window_size_css,
+            geometry::get_desktop_geometry,
             quit_app,
             hide_window,
             debug_log,
-            ai_get_settings,
-            ai_set_settings,
-            ai_has_key,
-            ai_set_key,
-            ai_history,
-            ai_history_delete,
-            ai_history_clear_round,
-            ai_clear_history,
-            ai_chat,
-            ai_cancel,
-            ai_test,
-            ai_mutter,
-            ai_models,
-            ai_image,
+            chat_commands::ai_get_settings,
+            chat_commands::ai_probe,
+            chat_commands::ai_apply,
+            chat_commands::ai_has_key,
+            chat_commands::ai_set_key,
+            chat_commands::ai_history,
+            chat_commands::ai_history_delete,
+            chat_commands::ai_history_undo,
+            chat_commands::ai_history_clear_round,
+            chat_commands::ai_clear_history,
+            chat_commands::ai_chat,
+            chat_commands::ai_cancel,
+            chat_commands::ai_test,
+            chat_commands::ai_mutter,
+            chat_commands::ai_models,
+            chat_commands::ai_image,
             freellmapi::freellmapi_status,
             freellmapi::freellmapi_start,
             freellmapi::freellmapi_stop,
             freellmapi::freellmapi_open_console,
             todos::todos_get,
             todos::todos_save,
+            todos::todos_undo,
             environment::environment_get,
             environment::environment_get_city,
             environment::environment_set_city,
             stock::stock_search,
             system::system_stats,
+            system::desktop_diagnostics,
             settings::settings_get,
             settings::settings_save,
             settings::settings_reset,
             settings::settings_window_focus,
             open_settings,
             open_history,
+            open_chat_window,
             sync_pet_windows,
             voice::voice_status,
             voice::voice_start,
@@ -866,8 +588,16 @@ pub fn run() {
             pet_manage::delete_imported_pet,
             pet_manage::pet_reset_overlay,
             runtime::runtime_status,
+            api::pet_receipt,
+            backup::backup_export,
+            backup::backup_restore,
+            backup::privacy_clear,
+            chat_commands::ai_rollback,
+            chat_commands::ai_context_preview,
+            backup::backup_previous,
             bootstrap::bootstrap_status,
             bootstrap::bootstrap_start,
+            bootstrap::bootstrap_offline,
             bootstrap::bootstrap_cancel,
             bootstrap::bootstrap_enter,
             bootstrap::bootstrap_open,
@@ -917,7 +647,7 @@ pub fn run() {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
                         let app = handle.app_handle();
-                        if bootstrap::pet_ready(app) {
+                        if bootstrap::status(app).pet_ready {
                             bootstrap::show_pet(app);
                         }
                     }
@@ -928,7 +658,7 @@ pub fn run() {
             #[cfg(not(target_os = "linux"))]
             let _ = window.set_ignore_cursor_events(true);
             let bootstrap_status = bootstrap::status(app.handle());
-            if bootstrap_status.ready {
+            if bootstrap_status.pet_ready {
                 window.show()?;
             } else if let Err(error) = bootstrap::open_setup(app.handle()) {
                 // 没有 setup 窗口时至少让宠物窗可见，错误会显示在气泡里。
@@ -948,7 +678,10 @@ pub fn run() {
             }
             // 内置路由随应用启动；首次会建库、播种 25 个模型和 keyless 提供方。
             // Node 由首启引导下载，缺少时等下载完成再启动 sidecar。
-            if runtime::node_binary(app.handle()).is_some() || runtime::system_node().is_some() {
+            if freellmapi::vendor_ready(app.handle())
+                && (runtime::node_binary(app.handle()).is_some()
+                    || runtime::system_node().is_some())
+            {
                 freellmapi::start(app.handle().clone());
             }
             Ok(())
